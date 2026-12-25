@@ -1,0 +1,290 @@
+/**
+ * @file Booking API Tests
+ */
+
+
+const request = require('supertest');
+const app = require('../src/app');
+const { setupTestDB, clearTestDB, teardownTestDB } = require('./setup');
+const User = require('../src/modules/users/user.model');
+const Society = require('../src/modules/societies/society.model');
+const Machine = require('../src/modules/machines/machine.model');
+const Booking = require('../src/modules/bookings/booking.model');
+const Maintenance = require('../src/modules/maintenance/maintenance.model');
+const bcrypt = require('bcryptjs');
+
+describe('Booking API', () => {
+  let token, userId, societyId, machineId, society, machine;
+
+  beforeAll(async () => {
+    await setupTestDB();
+  });
+
+  afterAll(async () => {
+    await teardownTestDB();
+  });
+
+  beforeEach(async () => {
+    await clearTestDB();
+
+    // Create society
+    society = await Society.create({
+      name: 'Test Hostel',
+      address: '123 Test St',
+      city: 'Test City',
+      state: 'Test State',
+      zipCode: '12345',
+      maxAdvanceBookingDays: 7,
+      isActive: true,
+    });
+    societyId = society._id;
+
+    // Create machine
+    machine = await Machine.create({
+      machineId: 'WD-TEST-001',
+      societyId,
+      facilityName: 'Test Laundry',
+      machineName: 'Test Machine 1',
+      machineType: 'washer_dryer',
+      capacity: 7,
+      status: 'AVAILABLE',
+      isAvailable: true,
+      lastStatusUpdate: new Date(),
+    });
+    machineId = machine._id;
+
+    // Create and login user
+    const hash = await bcrypt.hash('TestPass123!', 12);
+    const user = await User.create({
+      email: 'booker@example.com',
+      password: hash,
+      firstName: 'Booker',
+      lastName: 'Test',
+      role: 'resident',
+      societyId,
+      isActive: true,
+    });
+    userId = user._id;
+
+    const loginRes = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'booker@example.com', password: 'TestPass123!' });
+
+    token = loginRes.body.data.accessToken;
+  });
+
+  describe('POST /api/v1/bookings/holds', () => {
+    it('should create a booking hold for a future slot', async () => {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const slotDate = tomorrow.toISOString().split('T')[0];
+
+      const res = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          machineId: machineId.toString(),
+          slotDate,
+          slotIndex: 2,
+          idempotencyKey: 'test-key-1',
+        });
+
+      expect(res.status).toBe(201);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.status).toBe('HOLD');
+    });
+
+    it('should reject double-booking same machine and slot', async () => {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const slotDate = tomorrow.toISOString().split('T')[0];
+
+      // First booking
+      await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate, slotIndex: 2 });
+
+      // Create second user
+      const hash = await bcrypt.hash('TestPass123!', 12);
+      await User.create({
+        email: 'booker2@example.com', password: hash,
+        firstName: 'Booker2', lastName: 'Test', role: 'resident',
+        societyId, isActive: true,
+      });
+      const login2 = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ email: 'booker2@example.com', password: 'TestPass123!' });
+      const token2 = login2.body.data.accessToken;
+
+      // Second booking for same slot should fail
+      const res = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token2}`)
+        .send({ machineId: machineId.toString(), slotDate, slotIndex: 2 });
+
+      expect(res.status).toBe(409);
+    });
+
+    it('should allow different machines for same time slot', async () => {
+      const machine2 = await Machine.create({
+        machineId: 'WD-TEST-002', societyId,
+        facilityName: 'Test Laundry', machineName: 'Test Machine 2',
+        machineType: 'washer_dryer', capacity: 7, status: 'AVAILABLE',
+        isAvailable: true, lastStatusUpdate: new Date(),
+      });
+
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const slotDate = tomorrow.toISOString().split('T')[0];
+
+      const res1 = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate, slotIndex: 2 });
+
+      expect(res1.status).toBe(201);
+
+      // Create second user for second machine
+      const hash = await bcrypt.hash('TestPass123!', 12);
+      await User.create({
+        email: 'booker3@example.com', password: hash,
+        firstName: 'B3', lastName: 'T', role: 'resident',
+        societyId, isActive: true,
+      });
+      const login2 = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ email: 'booker3@example.com', password: 'TestPass123!' });
+
+      const res2 = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${login2.body.data.accessToken}`)
+        .send({ machineId: machine2._id.toString(), slotDate, slotIndex: 2 });
+
+      expect(res2.status).toBe(201);
+    });
+
+    it('should reject booking during maintenance period', async () => {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+
+      await Maintenance.create({
+        machineId, societyId,
+        title: 'Test Maintenance', description: 'Testing maintenance block',
+        priority: 'high', status: 'SCHEDULED',
+        scheduledStart: new Date(tomorrow.getTime()),
+        scheduledEnd: new Date(tomorrow.getTime() + 24 * 60 * 60 * 1000),
+        reportedBy: userId,
+      });
+
+      const slotDate = tomorrow.toISOString().split('T')[0];
+      const res = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate, slotIndex: 2 });
+
+      expect(res.status).toBe(409);
+    });
+  });
+
+  describe('POST /api/v1/bookings/:id/confirm', () => {
+    it('should confirm a held booking', async () => {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const slotDate = tomorrow.toISOString().split('T')[0];
+
+      const holdRes = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate, slotIndex: 4 });
+
+      const bookingId = holdRes.body.data._id;
+
+      const res = await request(app)
+        .post(`/api/v1/bookings/${bookingId}/confirm`)
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.status).toBe('CONFIRMED');
+    });
+  });
+
+  describe('POST /api/v1/bookings/:id/cancel', () => {
+    it('should cancel a booking', async () => {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const slotDate = tomorrow.toISOString().split('T')[0];
+
+      const holdRes = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate, slotIndex: 5 });
+
+      const bookingId = holdRes.body.data._id;
+
+      const res = await request(app)
+        .post(`/api/v1/bookings/${bookingId}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ reason: 'Changed my mind' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.status).toBe('CANCELLED');
+    });
+
+    it('should free the slot after cancellation', async () => {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const slotDate = tomorrow.toISOString().split('T')[0];
+
+      // Book, then cancel
+      const holdRes = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate, slotIndex: 6 });
+
+      await request(app)
+        .post(`/api/v1/bookings/${holdRes.body.data._id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ reason: 'Cancel' });
+
+      // Should be able to rebook the same slot
+      const res = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate, slotIndex: 6 });
+
+      expect(res.status).toBe(201);
+    });
+  });
+
+  describe('GET /api/v1/bookings/my', () => {
+    it('should return user bookings', async () => {
+      const res = await request(app)
+        .get('/api/v1/bookings/my')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(Array.isArray(res.body.data)).toBe(true);
+    });
+  });
+
+  describe('GET /api/v1/bookings/availability/:machineId', () => {
+    it('should return available slots', async () => {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const date = tomorrow.toISOString().split('T')[0];
+
+      const res = await request(app)
+        .get(`/api/v1/bookings/availability/${machineId}`)
+        .set('Authorization', `Bearer ${token}`)
+        .query({ date });
+
+      expect(res.status).toBe(200);
+      expect(Array.isArray(res.body.data)).toBe(true);
+      expect(res.body.data.length).toBeGreaterThan(0);
+      expect(res.body.data[0]).toHaveProperty('status');
+      expect(res.body.data[0]).toHaveProperty('index');
+    });
+  });
+});

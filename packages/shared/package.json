@@ -1,0 +1,9 @@
+{
+  "name": "@smart-laundry/shared",
+  "version": "1.0.0",
+  "description": "Shared constants, types, and validation schemas",
+  "main": "src/index.js",
+  "scripts": {
+    "build": "echo 'No build step needed for shared package'"
+  }
+}

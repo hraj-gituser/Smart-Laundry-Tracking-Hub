@@ -1,0 +1,148 @@
+/**
+ * @file Machine API Tests
+ */
+
+
+const request = require('supertest');
+const app = require('../src/app');
+const { setupTestDB, clearTestDB, teardownTestDB } = require('./setup');
+const User = require('../src/modules/users/user.model');
+const Society = require('../src/modules/societies/society.model');
+const Machine = require('../src/modules/machines/machine.model');
+const bcrypt = require('bcryptjs');
+
+describe('Machine API', () => {
+  let adminToken, residentToken, societyId, machineId;
+
+  beforeAll(async () => {
+    await setupTestDB();
+  });
+
+  afterAll(async () => {
+    await teardownTestDB();
+  });
+
+  beforeEach(async () => {
+    await clearTestDB();
+
+    const society = await Society.create({
+      name: 'Sunrise Hostel',
+      address: '123 Campus Rd',
+      city: 'Mumbai',
+      state: 'MH',
+      zipCode: '400001',
+      maxAdvanceBookingDays: 7,
+      isActive: true,
+    });
+    societyId = society._id;
+
+    const hash = await bcrypt.hash('TestPass123!', 12);
+    
+    // Admin user
+    await User.create({
+      email: 'admin@test.com',
+      password: hash,
+      firstName: 'Admin',
+      lastName: 'User',
+      role: 'admin',
+      societyId,
+      isActive: true,
+    });
+
+    // Resident user
+    await User.create({
+      email: 'resident@test.com',
+      password: hash,
+      firstName: 'Resident',
+      lastName: 'User',
+      role: 'resident',
+      societyId,
+      isActive: true,
+    });
+
+    const adminLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'admin@test.com', password: 'TestPass123!' });
+    adminToken = adminLogin.body.data.accessToken;
+
+    const resLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'resident@test.com', password: 'TestPass123!' });
+    residentToken = resLogin.body.data.accessToken;
+
+    const machine = await Machine.create({
+      machineId: 'WD-01',
+      societyId,
+      facilityName: 'Main Laundry',
+      machineName: 'Front Load Washer 1',
+      machineType: 'washer_dryer',
+      capacity: 8,
+      status: 'AVAILABLE',
+      isAvailable: true,
+      lastStatusUpdate: new Date(),
+    });
+    machineId = machine._id;
+  });
+
+  describe('GET /api/v1/machines', () => {
+    it('should list machines in the society', async () => {
+      const res = await request(app)
+        .get('/api/v1/machines')
+        .set('Authorization', `Bearer ${residentToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(Array.isArray(res.body.data)).toBe(true);
+      expect(res.body.data.length).toBe(1);
+    });
+  });
+
+  describe('POST /api/v1/machines', () => {
+    it('should allow admin to create a new machine', async () => {
+      const res = await request(app)
+        .post('/api/v1/machines')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          machineId: 'WD-02',
+          facilityName: 'Main Laundry',
+          machineName: 'Front Load Washer 2',
+          machineType: 'washer_dryer',
+          capacity: 10,
+        });
+
+      expect(res.status).toBe(201);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.machineId).toBe('WD-02');
+    });
+
+    it('should forbid resident from creating a machine', async () => {
+      const res = await request(app)
+        .post('/api/v1/machines')
+        .set('Authorization', `Bearer ${residentToken}`)
+        .send({
+          machineId: 'WD-03',
+          facilityName: 'Main Laundry',
+          machineName: 'Front Load Washer 3',
+          machineType: 'washer_dryer',
+          capacity: 8,
+        });
+
+      expect(res.status).toBe(403);
+    });
+  });
+
+  describe('PATCH /api/v1/machines/:id/status', () => {
+    it('should transition machine status properly', async () => {
+      const res = await request(app)
+        .patch(`/api/v1/machines/${machineId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          status: 'MAINTENANCE',
+          reason: 'Routine inspection',
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.status).toBe('MAINTENANCE');
+    });
+  });
+});
