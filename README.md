@@ -6,7 +6,6 @@ A production-oriented MERN stack laundry management platform for residential soc
 
 - **Frontend (Vercel):** https://smart-laundry-tracking-hub.vercel.app/
 - **Backend API (Render):** https://smart-laundry-tracking-system.onrender.com
-- **API Docs (Swagger):** https://smart-laundry-tracking-system.onrender.com/api/docs
 - **Health & Readiness:** `/health` and `/ready`
 
 > **Note:** On Render's free tier, the backend spins down after 15 minutes of inactivity, so the first request after idle time may take ~30–50 seconds to wake up.
