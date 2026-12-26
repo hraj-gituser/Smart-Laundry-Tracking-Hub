@@ -1,5 +1,9 @@
 # Smart Society Laundry & Machine Tracking Hub
 
+https://smart-laundry-tracking-hub.vercel.app/
+
+
+
 A comprehensive laundry management platform for residential societies, hostels, apartments, and shared laundry facilities. Built with the MERN stack featuring real-time updates, offline capabilities, and robust booking management.
 
 ## 🚀 Features
@@ -48,10 +52,6 @@ docker-compose up -d
 # Wait for services to be healthy, then seed the database
 npm run seed
 
-# Access the application
-# Frontend: http://localhost:5173
-# Backend API: http://localhost:5000
-# API Docs: http://localhost:5000/api/docs
 ```
 
 ## 💻 Local Development Setup
@@ -98,8 +98,8 @@ cp .env.example .env
 npm run dev
 
 # Or start individually
-npm run dev:api     # Backend on port 5000
-npm run dev:web     # Frontend on port 5173
+npm run dev:api     
+npm run dev:web     
 npm run dev:worker  # Background job worker
 ```
 
@@ -109,16 +109,7 @@ npm run dev:worker  # Background job worker
 npm run seed
 ```
 
-## 🔑 Default Development Accounts
 
-| Role | Email | Password |
-|------|-------|----------|
-| Super Admin | super@smartlaundry.com | SuperAdmin123! |
-| Admin (Hostel A) | admin.a@smartlaundry.com | AdminPass123! |
-| Admin (Hostel B) | admin.b@smartlaundry.com | AdminPass123! |
-| Operator | operator1@smartlaundry.com | OperatorPass123! |
-| Maintenance | maint1@smartlaundry.com | MaintPass123! |
-| Resident | resident1@smartlaundry.com | ResidentPass123! |
 
 ## 🧪 Running Tests
 
@@ -133,12 +124,6 @@ npm run test:api
 npm run test:web
 ```
 
-## 📡 API Documentation
-
-When the backend is running, visit:
-- **Swagger UI**: http://localhost:5000/api/docs
-- **Health Check**: http://localhost:5000/health
-- **Readiness**: http://localhost:5000/ready
 
 ## 🔧 Available Scripts
 
