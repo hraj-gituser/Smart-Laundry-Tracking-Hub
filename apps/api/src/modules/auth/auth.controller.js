@@ -16,10 +16,12 @@ const authService = require('./auth.service');
  * @returns {Object} Cookie options object
  */
 function getRefreshCookieOptions() {
+  const sameSite = config.cookie.sameSite || (config.env === 'production' ? 'none' : 'lax');
+  const secure = config.cookie.secure || sameSite === 'none';
   return {
     httpOnly: true,
-    secure: config.env === 'production',
-    sameSite: 'strict',
+    secure,
+    sameSite,
     path: '/api/v1/auth',
     maxAge: config.jwt.refreshCookieMaxAge || 7 * 24 * 60 * 60 * 1000, // 7 days default
   };
@@ -213,10 +215,12 @@ async function logout(req, res, next) {
     }
 
     // Clear the refresh token cookie
+    const sameSite = config.cookie.sameSite || (config.env === 'production' ? 'none' : 'lax');
+    const secure = config.cookie.secure || sameSite === 'none';
     res.clearCookie('refreshToken', {
       httpOnly: true,
-      secure: config.env === 'production',
-      sameSite: 'strict',
+      secure,
+      sameSite,
       path: '/api/v1/auth',
     });
 

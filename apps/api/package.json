@@ -9,6 +9,7 @@
     "dev:worker": "nodemon src/jobs/worker.js",
     "start": "node src/server.js",
     "start:worker": "node src/jobs/worker.js",
+    "build": "echo 'No build step needed for API'",
     "seed": "node src/seed.js",
     "test": "vitest run",
     "test:watch": "vitest",

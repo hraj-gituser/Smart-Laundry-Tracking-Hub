@@ -6,7 +6,10 @@ let socket = null;
 export const initSocket = () => {
   if (socket) return socket;
 
-  const url = import.meta.env.VITE_WS_URL || window.location.origin;
+  const rawWsUrl = import.meta.env.VITE_WS_URL
+    ? import.meta.env.VITE_WS_URL.replace(/\/+$/, '')
+    : '';
+  const url = rawWsUrl || window.location.origin;
 
   socket = io(url, {
     autoConnect: false,

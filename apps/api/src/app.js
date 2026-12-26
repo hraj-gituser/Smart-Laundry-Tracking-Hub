@@ -24,6 +24,7 @@ const analyticsRoutes = require('./modules/analytics/analytics.routes');
 const auditRoutes = require('./modules/audit/audit.routes');
 
 const app = express();
+app.set('trust proxy', 1);
 
 // ─── Security & Parsing Middleware ─────────────────────────────
 app.use(helmet({ contentSecurityPolicy: false }));
@@ -44,6 +45,16 @@ if (config.env !== 'test') {
 }
 
 // ─── Health Checks ─────────────────────────────────────────────
+app.get('/', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'Smart Society Laundry & Machine Tracking Hub API',
+    health: '/health',
+    ready: '/ready',
+    docs: '/api/docs',
+  });
+});
+
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), uptime: process.uptime() });
 });
