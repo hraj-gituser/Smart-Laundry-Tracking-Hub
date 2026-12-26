@@ -89,14 +89,6 @@ export function LoginPage() {
           </div>
         </CardBody>
       </Card>
-
-      <div className="mt-6 bg-slate-200/50 rounded-xl p-3 text-xs text-slate-600 border border-slate-200">
-        <p className="font-bold text-slate-700 mb-1">Development Accounts:</p>
-        <p>super_admin: <code className="text-primary-700 font-semibold">18gaminginsaan@gmail.com</code> (Pass: <code className="text-slate-800">87654321</code>)</p>
-        <p>Admin: <code className="text-primary-700 font-semibold">admin.a@smartlaundry.com</code> (Pass: <code className="text-slate-800">AdminPass123!</code>)</p>
-        <p>resident: <code className="text-primary-700 font-semibold">hraj.harsh11@gmail.com</code> (Pass: <code className="text-slate-800">87654321</code>)</p>
-
-      </div>
     </div>
   );
 }
