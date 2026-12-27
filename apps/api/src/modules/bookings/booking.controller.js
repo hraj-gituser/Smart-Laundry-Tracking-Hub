@@ -6,7 +6,7 @@
 const bookingService = require('./booking.service');
 const Booking = require('./booking.model');
 const { successResponse, BOOKING_STATUS } = require('@smart-laundry/shared');
-const { parsePagination, paginationMeta, parseSort } = require('../../utils/helpers');
+const { parsePagination, paginationMeta, parseSort, getDateOnly } = require('../../utils/helpers');
 const logger = require('../../utils/logger');
 
 /**
@@ -153,8 +153,7 @@ async function listBookings(req, res, next) {
     if (req.query.machineId) filter.machineId = req.query.machineId;
     if (req.query.userId) filter.userId = req.query.userId;
     if (req.query.date) {
-      const date = new Date(req.query.date);
-      filter.slotDate = date;
+      filter.slotDate = getDateOnly(req.query.date);
     }
 
     const [bookings, total] = await Promise.all([

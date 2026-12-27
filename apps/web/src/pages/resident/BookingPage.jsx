@@ -11,6 +11,7 @@ import { TimeSlotPicker } from '../../components/common/ControlsGroup';
 import { Spinner } from '../../components/ui/Feedback';
 import { useCountdown } from '../../hooks/useCountdown';
 import { format, addDays } from 'date-fns';
+import { formatDate, formatSlotTimeRange } from '../../lib/utils';
 import { Calendar, CheckCircle2, Clock, ShieldAlert, WashingMachine } from 'lucide-react';
 import toast from 'react-hot-toast';
  
@@ -21,7 +22,7 @@ export function BookingPage() {
 
   const preselectedMachineId = searchParams.get('machineId') || '';
   const [selectedMachineId, setSelectedMachineId] = useState(preselectedMachineId);
-  const [selectedDate, setSelectedDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [selectedDate, setSelectedDate] = useState(() => formatDate(new Date(), 'yyyy-MM-dd'));
   const [selectedSlot, setSelectedSlot] = useState(null);
 
   // Hold State
@@ -133,11 +134,6 @@ export function BookingPage() {
     }
   };
 
-  const formatSlotLabel = (slot) =>
-    slot?.start && slot?.end
-      ? `${format(new Date(slot.start), 'HH:mm')} - ${format(new Date(slot.end), 'HH:mm')}`
-      : slot?.label || '';
-
   const selectedMachine = machines.find((m) => m._id === selectedMachineId);
   const isSelectedMachineUnavailable =
     selectedMachine?.status === 'MAINTENANCE' || selectedMachine?.status === 'OUT_OF_SERVICE';
@@ -167,7 +163,7 @@ export function BookingPage() {
             <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-2 text-sm text-slate-700">
               <p><strong>Machine:</strong> {selectedMachine?.machineName} ({selectedMachine?.facilityName})</p>
               <p><strong>Cycle:</strong> 40 Minutes (Wash + Tumble Dry)</p>
-              <p><strong>Slot:</strong> {formatSlotLabel(selectedSlot)} on {selectedDate}</p>
+              <p><strong>Slot:</strong> {formatSlotTimeRange(selectedSlot)} on {selectedDate}</p>
               <p><strong>Status:</strong> <span className="text-amber-600 font-semibold uppercase">Temporary Hold</span></p>
             </div>
 
@@ -241,8 +237,8 @@ export function BookingPage() {
                 <Calendar className="w-4 h-4 text-slate-400" />
                 <input
                   type="date"
-                  min={format(new Date(), 'yyyy-MM-dd')}
-                  max={format(addDays(new Date(), 7), 'yyyy-MM-dd')}
+                  min={formatDate(new Date(), 'yyyy-MM-dd')}
+                  max={formatDate(addDays(new Date(), 7), 'yyyy-MM-dd')}
                   value={selectedDate}
                   onChange={(e) => {
                     setSelectedDate(e.target.value);
@@ -276,7 +272,7 @@ export function BookingPage() {
                 <div>
                   {selectedSlot && (
                     <p className="text-sm font-medium text-slate-700">
-                      Selected: <span className="font-bold text-primary-600">{formatSlotLabel(selectedSlot)}</span>
+                      Selected: <span className="font-bold text-primary-600">{formatSlotTimeRange(selectedSlot)}</span>
                     </p>
                   )}
                 </div>

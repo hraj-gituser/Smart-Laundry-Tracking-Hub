@@ -5,6 +5,10 @@
 
 const { BOOKING_CONSTANTS } = require('@smart-laundry/shared');
 
+if (!process.env.TZ) {
+  process.env.TZ = 'Asia/Kolkata';
+}
+
 function parseCalendarDateParts(date) {
   if (typeof date === 'string') {
     const match = date.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -136,9 +140,19 @@ function timeRangesOverlap(start1, end1, start2, end2) {
   return new Date(start1) < new Date(end2) && new Date(start2) < new Date(end1);
 }
 
+function formatIST(date) {
+  if (!date) return '-';
+  return new Date(date).toLocaleString('en-IN', {
+    timeZone: process.env.TZ || 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
+
 module.exports = {
   generateSlots,
   getDateOnly,
+  formatIST,
   parsePagination,
   paginationMeta,
   parseSort,

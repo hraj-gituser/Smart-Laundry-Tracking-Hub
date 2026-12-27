@@ -29,11 +29,12 @@ async function bookingReminderProcessor(job) {
   logger.info(`Sending booking reminder: booking=${bookingId} user=${userId}`);
   const notificationService = require('../modules/notifications/notification.service');
   const Booking = require('../modules/bookings/booking.model');
+  const { formatIST } = require('../utils/helpers');
   const booking = await Booking.findById(bookingId);
   if (booking && booking.status === 'CONFIRMED') {
     await notificationService.createNotification(
       userId, booking.societyId, 'booking_reminder',
-      'Upcoming Booking', `Your laundry booking starts at ${booking.slotStart.toLocaleString()}.`,
+      'Upcoming Booking', `Your laundry booking starts at ${formatIST(booking.slotStart)}.`,
       { bookingId }
     );
   }

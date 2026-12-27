@@ -18,7 +18,7 @@ const { holdExpirationQueue } = require('../../jobs/queues');
 const { getIO } = require('../../sockets');
 const notificationService = require('../notifications/notification.service');
 const logger = require('../../utils/logger');
-const { generateSlots, getDateOnly, timeRangesOverlap } = require('../../utils/helpers');
+const { generateSlots, getDateOnly, formatIST, timeRangesOverlap } = require('../../utils/helpers');
 const { ConflictError, NotFoundError, ValidationError, AppError } = require('../../utils/errors');
 const {
   BOOKING_STATUS,
@@ -238,7 +238,7 @@ async function confirmBooking(bookingId, userId) {
     booking.societyId,
     'booking_confirmed',
     'Booking Confirmed',
-    `Your booking for slot ${booking.slotStart.toLocaleString()} has been confirmed.`,
+    `Your booking for slot ${formatIST(booking.slotStart)} has been confirmed.`,
     { bookingId: booking._id }
   );
 
@@ -318,7 +318,7 @@ async function cancelBooking(bookingId, userId, reason, isAdmin = false) {
     booking.societyId,
     'booking_cancelled',
     'Booking Cancelled',
-    `Your booking for ${booking.slotStart.toLocaleString()} has been cancelled.`,
+    `Your booking for ${formatIST(booking.slotStart)} has been cancelled.`,
     { bookingId: booking._id, reason }
   );
 
@@ -353,7 +353,7 @@ async function expireHold(bookingId) {
     booking.societyId,
     'hold_expired',
     'Booking Hold Expired',
-    `Your booking hold for ${booking.slotStart.toLocaleString()} has expired.`,
+    `Your booking hold for ${formatIST(booking.slotStart)} has expired.`,
     { bookingId: booking._id }
   );
 
@@ -403,7 +403,7 @@ async function startBooking(bookingId) {
     booking.societyId,
     'cycle_started',
     'Cycle Started',
-    `Your laundry cycle has started. Expected completion: ${booking.slotEnd.toLocaleString()}`,
+    `Your laundry cycle has started. Expected completion: ${formatIST(booking.slotEnd)}`,
     { bookingId: booking._id }
   );
 

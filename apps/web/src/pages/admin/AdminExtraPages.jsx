@@ -4,6 +4,7 @@ import api from '../../lib/api';
 import { Card, CardBody } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Spinner } from '../../components/ui/Feedback';
+import { formatDate } from '../../lib/utils';
 import { Users } from 'lucide-react';
 
 export function AdminUsersPage() {
@@ -153,7 +154,7 @@ export function AdminAuditPage() {
             <tbody className="divide-y divide-slate-100 font-mono text-xs">
               {logs.map((l) => (
                 <tr key={l._id}>
-                  <td className="px-6 py-3 text-slate-500">{new Date(l.timestamp).toLocaleString()}</td>
+                  <td className="px-6 py-3 text-slate-500">{formatDate(l.timestamp, 'MMM dd, yyyy hh:mm a')}</td>
                   <td className="px-6 py-3 font-semibold text-primary-700">{l.action}</td>
                   <td className="px-6 py-3 text-slate-700">{l.resource}</td>
                   <td className="px-6 py-3 text-slate-600">{l.userId?.email || 'System'}</td>
