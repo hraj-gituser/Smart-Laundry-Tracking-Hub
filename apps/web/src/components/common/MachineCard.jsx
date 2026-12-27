@@ -6,7 +6,7 @@ import { getStatusBadgeVariant } from '../../lib/utils';
 import { WashingMachine, Clock, AlertTriangle, ArrowRight } from 'lucide-react';
 import { useCountdown } from '../../hooks/useCountdown';
 
-export function MachineCard({ machine, onBook, onReportFault, onViewDetails }) {
+export function MachineCard({ machine, onBook, onReportFault }) {
   const { formatted, isExpired } = useCountdown(machine.expectedCompletionTime);
 
   const isAvailable = machine.status === 'AVAILABLE';
@@ -56,15 +56,16 @@ export function MachineCard({ machine, onBook, onReportFault, onViewDetails }) {
             </Button>
           )}
 
-          {onViewDetails && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className={isAvailable ? 'w-auto' : 'w-full'}
-              onClick={() => onViewDetails(machine)}
-            >
-              Details
-            </Button>
+          {isInUse && (
+            <div className="w-full text-center py-1.5 px-3 rounded-md bg-primary-50 text-primary-700 text-xs font-medium">
+              Cycle in progress
+            </div>
+          )}
+
+          {isMaintenance && (
+            <div className="w-full text-center py-1.5 px-3 rounded-md bg-rose-50 text-rose-700 text-xs font-medium">
+              Under maintenance — unavailable
+            </div>
           )}
 
           {onReportFault && (

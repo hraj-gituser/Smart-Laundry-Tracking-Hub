@@ -11,11 +11,6 @@ export const machineService = {
     return res.data;
   },
 
-  async getMachineDetails(id) {
-    const res = await api.get(`/machines/${id}/details`);
-    return res.data;
-  },
-
   async createMachine(data) {
     const res = await api.post('/machines', data);
     return res.data;

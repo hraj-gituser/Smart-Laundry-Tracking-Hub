@@ -56,7 +56,6 @@ export function MachinesPage() {
       queryClient.invalidateQueries({ queryKey: ['admin-machines'] });
       queryClient.invalidateQueries({ queryKey: ['admin-maintenance'] });
       queryClient.invalidateQueries({ queryKey: ['staff-maintenance-tasks'] });
-      queryClient.invalidateQueries({ queryKey: ['machine-details'] });
     } catch (err) {
       toast.error(err.message || 'Failed to submit report');
     } finally {
@@ -112,7 +111,6 @@ export function MachinesPage() {
               machine={machine}
               onBook={(m) => navigate(`/book?machineId=${m._id}`)}
               onReportFault={(m) => setFaultMachine(m)}
-              onViewDetails={(m) => navigate(`/machines/${m._id}`)}
             />
           ))}
         </div>

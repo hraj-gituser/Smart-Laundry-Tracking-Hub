@@ -31,7 +31,6 @@ export function MaintenanceStaffPage() {
       queryClient.invalidateQueries({ queryKey: ['machines-list'] });
       queryClient.invalidateQueries({ queryKey: ['machines-all'] });
       queryClient.invalidateQueries({ queryKey: ['operator-machines'] });
-      queryClient.invalidateQueries({ queryKey: ['machine-details'] });
       queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
     } catch (err) {
       toast.error(err.message || 'Failed to update task');

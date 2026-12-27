@@ -38,7 +38,6 @@ export function SocketProvider({ children }) {
       queryClient.invalidateQueries({ queryKey: ['machines'] });
       queryClient.invalidateQueries({ queryKey: ['machines-list'] });
       queryClient.invalidateQueries({ queryKey: ['machines-all'] });
-      queryClient.invalidateQueries({ queryKey: ['machine-details'] });
       queryClient.invalidateQueries({ queryKey: ['my-bookings-active'] });
       queryClient.invalidateQueries({ queryKey: ['my-bookings-all'] });
       queryClient.invalidateQueries({ queryKey: ['admin-overview'] });

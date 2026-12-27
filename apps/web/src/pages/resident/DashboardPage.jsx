@@ -153,7 +153,6 @@ export function ResidentDashboard() {
                 key={machine._id}
                 machine={machine}
                 onBook={(m) => navigate(`/book?machineId=${m._id}`)}
-                onViewDetails={(m) => navigate(`/machines/${m._id}`)}
               />
             ))}
           </div>

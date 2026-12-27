@@ -46,7 +46,6 @@ export function AdminMaintenancePage() {
     queryClient.invalidateQueries({ queryKey: ['machines-all'] });
     queryClient.invalidateQueries({ queryKey: ['operator-machines'] });
     queryClient.invalidateQueries({ queryKey: ['staff-maintenance-tasks'] });
-    queryClient.invalidateQueries({ queryKey: ['machine-details'] });
     queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
   };
 

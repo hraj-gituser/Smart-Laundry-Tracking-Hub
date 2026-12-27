@@ -10,7 +10,6 @@ import { LoginPage, RegisterPage, NotFoundPage, UnauthorizedPage } from '../page
 // Resident pages
 import { ResidentDashboard } from '../pages/resident/DashboardPage';
 import { MachinesPage } from '../pages/resident/MachinesPage';
-import { MachineDetailsPage } from '../pages/resident/MachineDetailsPage';
 import { BookingPage } from '../pages/resident/BookingPage';
 import { MyBookingsPage } from '../pages/resident/MyBookingsPage';
 import { NotificationsPage } from '../pages/resident/NotificationsPage';
@@ -48,7 +47,6 @@ export function AppRoutes() {
         <Route element={<DashboardLayout />}>
           <Route path="/dashboard" element={<ResidentDashboard />} />
           <Route path="/machines" element={<MachinesPage />} />
-          <Route path="/machines/:id" element={<MachineDetailsPage />} />
           <Route path="/book" element={<BookingPage />} />
           <Route path="/my-bookings" element={<MyBookingsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />

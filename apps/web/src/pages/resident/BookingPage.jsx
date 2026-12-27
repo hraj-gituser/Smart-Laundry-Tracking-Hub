@@ -249,20 +249,11 @@ export function BookingPage() {
             </CardHeader>
             <CardBody className="p-6">
               {isSelectedMachineUnavailable && (
-                <div className="mb-5 p-4 rounded-xl border border-rose-200 bg-rose-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-                    <p className="text-xs font-medium text-rose-800 leading-relaxed">
-                      Sorry!! This machine is under maintenance and you can&apos;t access it right now. Please select another available machine above.
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => navigate(`/machines/${selectedMachine._id}`)}
-                  >
-                    Maintenance Details
-                  </Button>
+                <div className="mb-5 p-4 rounded-xl border border-rose-200 bg-rose-50 flex items-start gap-3">
+                  <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                  <p className="text-xs font-medium text-rose-800 leading-relaxed">
+                    Sorry!! This machine is under maintenance and you can&apos;t access it right now. Please use the other machines for now if available. Sorry for the inconvenience caused.
+                  </p>
                 </div>
               )}
 
