@@ -1,4 +1,5 @@
 import React from 'react';
+import { format } from 'date-fns';
 import { cn } from '../../lib/utils';
 import { Clock } from 'lucide-react';
 
@@ -53,7 +54,11 @@ export function TimeSlotPicker({ slots = [], selectedSlot, onSelectSlot }) {
           >
             <div className="flex items-center gap-1 font-semibold text-xs tracking-tight">
               <Clock className="w-3.5 h-3.5 opacity-70" />
-              <span>{slot.label}</span>
+              <span>
+                {slot.start && slot.end
+                  ? `${format(new Date(slot.start), 'HH:mm')} - ${format(new Date(slot.end), 'HH:mm')}`
+                  : slot.label}
+              </span>
             </div>
             <span className={cn('text-[10px] mt-1 uppercase font-medium tracking-wider', isSelected ? 'text-primary-100' : 'text-slate-400')}>
               {statusLabel}

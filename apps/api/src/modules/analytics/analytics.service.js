@@ -7,6 +7,7 @@ const Booking = require('../bookings/booking.model');
 const Machine = require('../machines/machine.model');
 const Maintenance = require('../maintenance/maintenance.model');
 const User = require('../users/user.model');
+const config = require('../../config');
 const { BOOKING_STATUS, MACHINE_STATUS } = require('@smart-laundry/shared');
 
 async function getOverview(societyId) {
@@ -109,11 +110,12 @@ async function getBookingTrends(societyId, startDate, endDate, granularity = 'da
 
   match.createdAt = { $gte: start, $lte: end };
 
+  const tz = config.timezone || 'Asia/Kolkata';
   let dateFormat;
   if (granularity === 'week') {
-    dateFormat = { $dateToString: { format: '%Y-W%V', date: '$createdAt' } };
+    dateFormat = { $dateToString: { format: '%Y-W%V', date: '$createdAt', timezone: tz } };
   } else {
-    dateFormat = { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } };
+    dateFormat = { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: tz } };
   }
 
   const pipeline = [
@@ -149,11 +151,12 @@ async function getPeakHours(societyId) {
   const match = { status: { $in: [BOOKING_STATUS.COMPLETED, BOOKING_STATUS.IN_PROGRESS, BOOKING_STATUS.CONFIRMED] } };
   if (societyId) match.societyId = societyId;
 
+  const tz = config.timezone || 'Asia/Kolkata';
   const pipeline = [
     { $match: match },
     {
       $group: {
-        _id: { $hour: '$slotStart' },
+        _id: { $hour: { date: '$slotStart', timezone: tz } },
         count: { $sum: 1 },
       },
     },

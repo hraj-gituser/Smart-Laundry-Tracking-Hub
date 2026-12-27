@@ -3,8 +3,14 @@ const path = require('path');
 
 dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 
+// Default server timezone to IST (Asia/Kolkata) so 24h slot generation & logs align with local society time even on UTC/US cloud hosts
+if (!process.env.TZ) {
+  process.env.TZ = 'Asia/Kolkata';
+}
+
 const config = {
   env: process.env.NODE_ENV || 'development',
+  timezone: process.env.TZ,
   port: parseInt(process.env.PORT, 10) || 5000,
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
 

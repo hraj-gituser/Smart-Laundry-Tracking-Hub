@@ -133,6 +133,11 @@ export function BookingPage() {
     }
   };
 
+  const formatSlotLabel = (slot) =>
+    slot?.start && slot?.end
+      ? `${format(new Date(slot.start), 'HH:mm')} - ${format(new Date(slot.end), 'HH:mm')}`
+      : slot?.label || '';
+
   const selectedMachine = machines.find((m) => m._id === selectedMachineId);
   const isSelectedMachineUnavailable =
     selectedMachine?.status === 'MAINTENANCE' || selectedMachine?.status === 'OUT_OF_SERVICE';
@@ -162,7 +167,7 @@ export function BookingPage() {
             <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-2 text-sm text-slate-700">
               <p><strong>Machine:</strong> {selectedMachine?.machineName} ({selectedMachine?.facilityName})</p>
               <p><strong>Cycle:</strong> 40 Minutes (Wash + Tumble Dry)</p>
-              <p><strong>Slot:</strong> {selectedSlot?.label} on {selectedDate}</p>
+              <p><strong>Slot:</strong> {formatSlotLabel(selectedSlot)} on {selectedDate}</p>
               <p><strong>Status:</strong> <span className="text-amber-600 font-semibold uppercase">Temporary Hold</span></p>
             </div>
 
@@ -271,7 +276,7 @@ export function BookingPage() {
                 <div>
                   {selectedSlot && (
                     <p className="text-sm font-medium text-slate-700">
-                      Selected: <span className="font-bold text-primary-600">{selectedSlot.label}</span>
+                      Selected: <span className="font-bold text-primary-600">{formatSlotLabel(selectedSlot)}</span>
                     </p>
                   )}
                 </div>

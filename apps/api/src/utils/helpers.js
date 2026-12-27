@@ -5,6 +5,21 @@
 
 const { BOOKING_CONSTANTS } = require('@smart-laundry/shared');
 
+function parseCalendarDateParts(date) {
+  if (typeof date === 'string') {
+    const match = date.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (match) {
+      return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
+    }
+  }
+  const dateObj = new Date(date);
+  return {
+    year: dateObj.getFullYear(),
+    month: dateObj.getMonth() + 1,
+    day: dateObj.getDate(),
+  };
+}
+
 /**
  * Calculate all 40-minute slot boundaries for a full 24-hour day
  * @param {Date|string} date - The date to generate slots for
@@ -13,8 +28,8 @@ const { BOOKING_CONSTANTS } = require('@smart-laundry/shared');
 function generateSlots(date) {
   const cycleDuration = BOOKING_CONSTANTS.CYCLE_DURATION_MINUTES;
 
-  const dateObj = new Date(date);
-  const dayStart = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate(), 0, 0, 0, 0);
+  const { year, month, day } = parseCalendarDateParts(date);
+  const dayStart = new Date(year, month - 1, day, 0, 0, 0, 0);
   const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
 
   const slots = [];
@@ -49,8 +64,8 @@ function pad(n) {
  * @returns {Date}
  */
 function getDateOnly(date) {
-  const d = new Date(date);
-  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const { year, month, day } = parseCalendarDateParts(date);
+  return new Date(Date.UTC(year, month - 1, day));
 }
 
 /**
