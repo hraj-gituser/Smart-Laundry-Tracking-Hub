@@ -12,12 +12,15 @@ const { BOOKING_STATUS, MACHINE_STATUS } = require('@smart-laundry/shared');
 async function getOverview(societyId) {
   const machineFilter = societyId ? { societyId } : {};
   const bookingFilter = societyId ? { societyId } : {};
+  const maintenanceFilter = societyId ? { societyId } : {};
 
   const [
     totalMachines,
     availableMachines,
     inUseMachines,
-    maintenanceMachines,
+    maintenanceOnlyMachines,
+    outOfServiceMachines,
+    activeMaintenanceTickets,
     activeBookings,
     completedBookings,
     cancelledBookings,
@@ -27,17 +30,24 @@ async function getOverview(societyId) {
     Machine.countDocuments({ ...machineFilter, status: MACHINE_STATUS.AVAILABLE }),
     Machine.countDocuments({ ...machineFilter, status: MACHINE_STATUS.IN_USE }),
     Machine.countDocuments({ ...machineFilter, status: MACHINE_STATUS.MAINTENANCE }),
+    Machine.countDocuments({ ...machineFilter, status: MACHINE_STATUS.OUT_OF_SERVICE }),
+    Maintenance.countDocuments({ ...maintenanceFilter, status: { $in: ['SCHEDULED', 'IN_PROGRESS'] } }),
     Booking.countDocuments({ ...bookingFilter, status: { $in: [BOOKING_STATUS.HOLD, BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.IN_PROGRESS] } }),
     Booking.countDocuments({ ...bookingFilter, status: BOOKING_STATUS.COMPLETED }),
     Booking.countDocuments({ ...bookingFilter, status: BOOKING_STATUS.CANCELLED }),
     User.countDocuments(societyId ? { societyId } : {}),
   ]);
 
+  const maintenanceMachines = maintenanceOnlyMachines + outOfServiceMachines;
+
   return {
     totalMachines,
     availableMachines,
     inUseMachines,
     maintenanceMachines,
+    maintenanceOnlyMachines,
+    outOfServiceMachines,
+    activeMaintenanceTickets,
     activeBookings,
     completedBookings,
     cancelledBookings,

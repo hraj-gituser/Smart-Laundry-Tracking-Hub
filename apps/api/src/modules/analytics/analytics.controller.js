@@ -5,7 +5,7 @@ const mongoose = require('mongoose');
 
 async function overview(req, res, next) {
   try {
-    await bookingService.syncTimeBasedStatuses();
+    await bookingService.syncTimeBasedStatuses({ force: true });
     const societyId = req.user.role === 'super_admin' ? req.query.societyId : req.user.societyId;
     const data = await analyticsService.getOverview(societyId ? new mongoose.Types.ObjectId(societyId) : null);
     res.json(successResponse(data, 'Analytics overview'));

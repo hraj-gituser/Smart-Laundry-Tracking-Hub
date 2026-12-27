@@ -58,10 +58,12 @@ export function BookingPage() {
   const machines = machinesData?.data || [];
   const slots = slotsData || [];
 
-  // Default select first available machine if none selected
+  // Default select first non-maintenance machine if none selected
   useEffect(() => {
     if (!selectedMachineId && machines.length > 0) {
-      setSelectedMachineId(machines[0]._id);
+      const firstAvailable =
+        machines.find((m) => m.status !== 'MAINTENANCE' && m.status !== 'OUT_OF_SERVICE') || machines[0];
+      setSelectedMachineId(firstAvailable._id);
     }
   }, [machines, selectedMachineId]);
 
@@ -132,6 +134,8 @@ export function BookingPage() {
   };
 
   const selectedMachine = machines.find((m) => m._id === selectedMachineId);
+  const isSelectedMachineUnavailable =
+    selectedMachine?.status === 'MAINTENANCE' || selectedMachine?.status === 'OUT_OF_SERVICE';
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -244,6 +248,24 @@ export function BookingPage() {
               </div>
             </CardHeader>
             <CardBody className="p-6">
+              {isSelectedMachineUnavailable && (
+                <div className="mb-5 p-4 rounded-xl border border-rose-200 bg-rose-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                    <p className="text-xs font-medium text-rose-800 leading-relaxed">
+                      Sorry!! This machine is under maintenance and you can&apos;t access it right now. Please select another available machine above.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => navigate(`/machines/${selectedMachine._id}`)}
+                  >
+                    Maintenance Details
+                  </Button>
+                </div>
+              )}
+
               {slotsLoading ? (
                 <div className="p-8 flex justify-center"><Spinner /></div>
               ) : (
@@ -264,7 +286,7 @@ export function BookingPage() {
                 </div>
                 <Button
                   loading={holding}
-                  disabled={!selectedSlot}
+                  disabled={!selectedSlot || isSelectedMachineUnavailable}
                   onClick={handleCreateHold}
                 >
                   Hold Slot (5 Mins)

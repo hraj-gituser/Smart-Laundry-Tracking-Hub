@@ -7,11 +7,12 @@ const mongoose = require('mongoose');
 const Machine = require('./machine.model');
 const MachineHistory = require('./machineHistory.model');
 const Maintenance = require('../maintenance/maintenance.model');
+const Booking = require('../bookings/booking.model');
 const Society = require('../societies/society.model');
 const machineService = require('./machine.service');
 const bookingService = require('../bookings/booking.service');
 const { getIO } = require('../../sockets');
-const { successResponse, MACHINE_STATUS, SOCKET_EVENTS } = require('@smart-laundry/shared');
+const { successResponse, MACHINE_STATUS, BOOKING_STATUS, SOCKET_EVENTS } = require('@smart-laundry/shared');
 const { parsePagination, paginationMeta, parseSort } = require('../../utils/helpers');
 
 async function listMachines(req, res, next) {
@@ -68,11 +69,110 @@ async function listMachines(req, res, next) {
 async function getMachine(req, res, next) {
   try {
     await bookingService.syncTimeBasedStatuses();
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Machine not found' });
+    }
     const machine = await Machine.findById(req.params.id);
     if (!machine) {
       return res.status(404).json({ success: false, message: 'Machine not found' });
     }
+    if (
+      req.user.role !== 'super_admin' &&
+      req.user.societyId &&
+      machine.societyId.toString() !== req.user.societyId.toString()
+    ) {
+      return res.status(403).json({ success: false, message: 'Access denied for this machine' });
+    }
     res.json(successResponse(machine));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getMachineDetails(req, res, next) {
+  try {
+    await bookingService.syncTimeBasedStatuses({ force: true });
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Machine not found' });
+    }
+
+    const machine = await Machine.findById(req.params.id).populate('societyId', 'name city state');
+    if (!machine) {
+      return res.status(404).json({ success: false, message: 'Machine not found' });
+    }
+
+    const machineSocietyId = machine.societyId?._id || machine.societyId;
+    if (
+      req.user.role !== 'super_admin' &&
+      req.user.societyId &&
+      machineSocietyId.toString() !== req.user.societyId.toString()
+    ) {
+      return res.status(403).json({ success: false, message: 'Access denied for this machine' });
+    }
+
+    const now = new Date();
+    const [activeMaintenance, upcomingMaintenance, recentHistory, activeBooking, alternativeMachines] =
+      await Promise.all([
+        Maintenance.findOne({
+          machineId: machine._id,
+          status: { $in: ['SCHEDULED', 'IN_PROGRESS'] },
+          scheduledStart: { $lte: now },
+          scheduledEnd: { $gt: now },
+        })
+          .sort({ scheduledStart: -1 })
+          .populate('assignedTo', 'firstName lastName')
+          .populate('reportedBy', 'firstName lastName'),
+        Maintenance.find({
+          machineId: machine._id,
+          status: 'SCHEDULED',
+          scheduledStart: { $gt: now },
+        })
+          .sort({ scheduledStart: 1 })
+          .limit(5),
+        MachineHistory.find({ machineId: machine._id })
+          .populate('changedBy', 'firstName lastName role')
+          .sort({ timestamp: -1 })
+          .limit(10),
+        Booking.findOne({
+          machineId: machine._id,
+          status: BOOKING_STATUS.IN_PROGRESS,
+        }).select('slotStart slotEnd status startedAt'),
+        Machine.find({
+          societyId: machineSocietyId,
+          _id: { $ne: machine._id },
+          status: MACHINE_STATUS.AVAILABLE,
+        })
+          .select('machineId machineName facilityName capacity status')
+          .sort({ machineName: 1 })
+          .limit(6),
+      ]);
+
+    const isUnderMaintenance =
+      machine.status === MACHINE_STATUS.MAINTENANCE ||
+      machine.status === MACHINE_STATUS.OUT_OF_SERVICE ||
+      Boolean(activeMaintenance);
+
+    const accessible = !isUnderMaintenance;
+    const maintenanceMessage = isUnderMaintenance
+      ? "Sorry!! This machine is under maintenance and you can't access it right now. Please use the other machines for now if available. Sorry for the inconvenience caused."
+      : null;
+
+    res.json(
+      successResponse(
+        {
+          machine,
+          accessible,
+          isUnderMaintenance,
+          maintenanceMessage,
+          activeMaintenance,
+          upcomingMaintenance,
+          recentHistory,
+          activeBooking,
+          alternativeMachines,
+        },
+        isUnderMaintenance ? 'Machine is currently under maintenance' : 'Machine details retrieved'
+      )
+    );
   } catch (error) {
     next(error);
   }
@@ -184,17 +284,48 @@ async function reportFault(req, res, next) {
       return res.status(404).json({ success: false, message: 'Machine not found' });
     }
 
+    if (
+      req.user.role !== 'super_admin' &&
+      req.user.societyId &&
+      machine.societyId.toString() !== req.user.societyId.toString()
+    ) {
+      return res.status(403).json({ success: false, message: 'Access denied for this machine' });
+    }
+
+    const now = new Date();
     const ticket = await Maintenance.create({
       machineId: machine._id,
       societyId: machine.societyId,
       title: req.body.title || 'Fault Report',
       description: req.body.description,
       priority: req.body.priority || 'medium',
-      status: 'SCHEDULED',
+      status: 'IN_PROGRESS',
       reportedBy: req.user.id,
-      scheduledStart: new Date(),
-      scheduledEnd: new Date(Date.now() + 4 * 60 * 60 * 1000), // Default 4 hours
+      scheduledStart: now,
+      scheduledEnd: new Date(now.getTime() + 4 * 60 * 60 * 1000), // Default 4 hours
     });
+
+    if (![MACHINE_STATUS.MAINTENANCE, MACHINE_STATUS.OUT_OF_SERVICE, MACHINE_STATUS.IN_USE].includes(machine.status)) {
+      try {
+        await machineService.updateMachineStatus(
+          machine._id,
+          MACHINE_STATUS.MAINTENANCE,
+          req.user.id,
+          `Fault reported: ${ticket.title}`
+        );
+      } catch (_e) { /* keep fault ticket even if status transition skipped */ }
+    }
+
+    try {
+      const io = getIO();
+      if (io) {
+        io.to(`society:${machine.societyId}`).emit('maintenance:updated', {
+          ticketId: ticket._id,
+          machineId: machine._id,
+          status: ticket.status,
+        });
+      }
+    } catch (_e) { /* ignore */ }
 
     res.status(201).json(successResponse(ticket, 'Fault reported'));
   } catch (error) {
@@ -220,6 +351,7 @@ async function updateMachineStatus(req, res, next) {
 module.exports = {
   listMachines,
   getMachine,
+  getMachineDetails,
   createMachine,
   updateMachine,
   getMachineHistory,

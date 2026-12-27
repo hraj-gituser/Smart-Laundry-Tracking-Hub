@@ -58,7 +58,7 @@ export function AdminDashboardPage() {
           title="Machines in Maint."
           value={overview?.maintenanceMachines || 0}
           icon={Wrench}
-          description="Hardware tickets in progress"
+          description={`${overview?.activeMaintenanceTickets || 0} active / scheduled tickets`}
         />
         <StatsCard
           title="Registered Users"

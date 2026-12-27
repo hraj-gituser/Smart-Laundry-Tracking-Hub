@@ -25,9 +25,16 @@ export function MaintenanceStaffPage() {
       toast.success('Task marked completed and machine returned to service!');
       refetch();
       queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-machines'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-maintenance'] });
       queryClient.invalidateQueries({ queryKey: ['machines'] });
+      queryClient.invalidateQueries({ queryKey: ['machines-list'] });
+      queryClient.invalidateQueries({ queryKey: ['machines-all'] });
+      queryClient.invalidateQueries({ queryKey: ['operator-machines'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-details'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
     } catch (err) {
-      toast.error('Failed to update task');
+      toast.error(err.message || 'Failed to update task');
     }
   };
 
@@ -65,9 +72,15 @@ export function MaintenanceStaffPage() {
                     {t.machineId?.machineName} ({t.machineId?.machineId})
                   </p>
                   <p className="text-xs text-slate-600 mt-2">{t.description}</p>
+                  {t.scheduledStart && (
+                    <div className="mt-3 pt-2 border-t border-slate-100 text-[11px] text-slate-400">
+                      <p>Start: {formatDate(t.scheduledStart, 'MMM dd, hh:mm a')}</p>
+                      <p>End: {formatDate(t.scheduledEnd, 'MMM dd, hh:mm a')}</p>
+                    </div>
+                  )}
                 </div>
 
-                {t.status !== 'COMPLETED' && (
+                {t.status !== 'COMPLETED' && t.status !== 'CANCELLED' && (
                   <div className="mt-4 pt-3 border-t border-slate-100">
                     <Button
                       size="sm"

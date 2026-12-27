@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { machineService } from '../../services/machineService';
 import { societyService } from '../../services/maintenanceService';
@@ -14,6 +15,7 @@ import { Plus, WashingMachine, Wrench, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export function AdminMachinesPage() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const isSuperAdmin = user?.role === 'super_admin';
   const queryClient = useQueryClient();
@@ -94,9 +96,14 @@ export function AdminMachinesPage() {
       setStatusReason('');
       refetch();
       queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-maintenance'] });
+      queryClient.invalidateQueries({ queryKey: ['staff-maintenance-tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['operator-machines'] });
       queryClient.invalidateQueries({ queryKey: ['machines'] });
       queryClient.invalidateQueries({ queryKey: ['machines-list'] });
       queryClient.invalidateQueries({ queryKey: ['machines-all'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-details'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
     } catch (err) {
       toast.error(err.message || 'Status transition failed');
     } finally {
@@ -150,7 +157,14 @@ export function AdminMachinesPage() {
                   <td className="px-6 py-4">
                     <Badge variant={getStatusBadgeVariant(m.status)}>{m.status}</Badge>
                   </td>
-                  <td className="px-6 py-4 text-right">
+                  <td className="px-6 py-4 text-right space-x-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => navigate(`/machines/${m._id}`)}
+                    >
+                      Details
+                    </Button>
                     <Button
                       size="sm"
                       variant="secondary"

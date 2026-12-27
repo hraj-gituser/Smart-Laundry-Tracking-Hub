@@ -42,41 +42,68 @@ async function syncScheduledMaintenance() {
   let startedCount = 0;
   let completedCount = 0;
 
-  // 1. Transition SCHEDULED -> IN_PROGRESS when scheduledStart <= now < scheduledEnd
-  const toStart = await Maintenance.find({
-    status: 'SCHEDULED',
+  // 1. Transition SCHEDULED -> IN_PROGRESS and heal any active IN_PROGRESS windows whose machine drifted
+  const activeWindows = await Maintenance.find({
+    status: { $in: ['SCHEDULED', 'IN_PROGRESS'] },
     scheduledStart: { $lte: now },
     scheduledEnd: { $gt: now },
   });
 
-  for (const ticket of toStart) {
+  for (const ticket of activeWindows) {
     try {
-      ticket.status = 'IN_PROGRESS';
-      await ticket.save();
+      const wasScheduled = ticket.status === 'SCHEDULED';
+      if (wasScheduled) {
+        ticket.status = 'IN_PROGRESS';
+        await ticket.save();
+        startedCount++;
+      }
 
       const machine = await Machine.findById(ticket.machineId);
       let prevStatus = null;
-      if (machine && ![MACHINE_STATUS.MAINTENANCE, MACHINE_STATUS.OUT_OF_SERVICE, MACHINE_STATUS.IN_USE].includes(machine.status)) {
-        prevStatus = machine.status;
-        machine.status = MACHINE_STATUS.MAINTENANCE;
-        machine.isAvailable = false;
-        machine.lastStatusUpdate = now;
-        await machine.save();
+      if (machine) {
+        let shouldSetMaintenance = false;
 
-        await MachineHistory.create({
-          machineId: machine._id,
-          societyId: machine.societyId,
-          previousStatus: prevStatus,
-          newStatus: MACHINE_STATUS.MAINTENANCE,
-          reason: `Scheduled maintenance started: ${ticket.title}`,
-          timestamp: now,
-        });
+        if (![MACHINE_STATUS.MAINTENANCE, MACHINE_STATUS.OUT_OF_SERVICE, MACHINE_STATUS.IN_USE].includes(machine.status)) {
+          shouldSetMaintenance = true;
+        } else if (machine.status === MACHINE_STATUS.IN_USE) {
+          const activeBooking = await Booking.findOne({
+            machineId: machine._id,
+            status: BOOKING_STATUS.IN_PROGRESS,
+          });
+          if (!activeBooking) {
+            shouldSetMaintenance = true;
+          }
+        } else if (machine.status === MACHINE_STATUS.MAINTENANCE && machine.isAvailable !== false) {
+          machine.isAvailable = false;
+          await machine.save();
+        }
+
+        if (shouldSetMaintenance) {
+          prevStatus = machine.status;
+          machine.status = MACHINE_STATUS.MAINTENANCE;
+          machine.isAvailable = false;
+          machine.currentCycleBookingId = null;
+          machine.cycleStartTime = null;
+          machine.expectedCompletionTime = null;
+          machine.lastStatusUpdate = now;
+          await machine.save();
+
+          await MachineHistory.create({
+            machineId: machine._id,
+            societyId: machine.societyId,
+            previousStatus: prevStatus,
+            newStatus: MACHINE_STATUS.MAINTENANCE,
+            reason: `Scheduled maintenance active: ${ticket.title}`,
+            timestamp: now,
+          });
+        }
       }
 
-      emitMaintenanceAndMachineEvents(ticket.societyId, ticket, machine, prevStatus);
-      startedCount++;
+      if (wasScheduled || prevStatus) {
+        emitMaintenanceAndMachineEvents(ticket.societyId, ticket, machine, prevStatus);
+      }
     } catch (err) {
-      logger.error(`Error auto-starting maintenance ${ticket._id}: ${err.message}`);
+      logger.error(`Error syncing active maintenance ${ticket._id}: ${err.message}`);
     }
   }
 

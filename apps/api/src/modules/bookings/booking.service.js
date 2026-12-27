@@ -270,16 +270,48 @@ async function cancelBooking(bookingId, userId, reason, isAdmin = false) {
 
   releaseRedisHold(booking);
 
-  // If machine was IN_USE for this booking, reset it
-  await Machine.findByIdAndUpdate(booking.machineId, {
-    $set: {
-      status: MACHINE_STATUS.AVAILABLE,
-      currentCycleBookingId: null,
-      cycleStartTime: null,
-      expectedCompletionTime: null,
-      lastStatusUpdate: new Date(),
-    },
-  });
+  const now = new Date();
+  const machine = await Machine.findById(booking.machineId);
+  const wasActiveCycleForBooking =
+    machine &&
+    machine.status === MACHINE_STATUS.IN_USE &&
+    machine.currentCycleBookingId &&
+    machine.currentCycleBookingId.toString() === booking._id.toString();
+
+  if (wasActiveCycleForBooking) {
+    const activeMaintenance = await Maintenance.findOne({
+      machineId: machine._id,
+      status: { $in: ['SCHEDULED', 'IN_PROGRESS'] },
+      scheduledStart: { $lte: now },
+      scheduledEnd: { $gt: now },
+    });
+
+    const nextStatus = activeMaintenance ? MACHINE_STATUS.MAINTENANCE : MACHINE_STATUS.AVAILABLE;
+    machine.status = nextStatus;
+    machine.isAvailable = nextStatus === MACHINE_STATUS.AVAILABLE;
+    machine.currentCycleBookingId = null;
+    machine.cycleStartTime = null;
+    machine.expectedCompletionTime = null;
+    machine.lastStatusUpdate = now;
+    await machine.save();
+
+    if (activeMaintenance && activeMaintenance.status === 'SCHEDULED') {
+      activeMaintenance.status = 'IN_PROGRESS';
+      await activeMaintenance.save();
+    }
+
+    await MachineHistory.create({
+      machineId: machine._id,
+      societyId: machine.societyId,
+      previousStatus: MACHINE_STATUS.IN_USE,
+      newStatus: nextStatus,
+      changedBy: userId,
+      reason: `Booking ${booking._id} cancelled`,
+      timestamp: now,
+    });
+
+    emitMachineStatusEvent(booking.societyId, booking.machineId, MACHINE_STATUS.IN_USE, nextStatus);
+  }
 
   await notificationService.createNotification(
     booking.userId,
@@ -397,34 +429,36 @@ async function completeBooking(bookingId) {
   booking.completedAt = new Date();
   await booking.save();
 
-  // Check if any other booking is blocking the machine
-  const nextBooking = await Booking.findOne({
-    machineId: booking.machineId,
-    status: { $in: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.IN_PROGRESS] },
-    _id: { $ne: booking._id },
-    slotStart: { $gte: new Date() },
-  }).sort({ slotStart: 1 });
+  const now = new Date();
+  const machine = await Machine.findById(booking.machineId);
 
   // Check maintenance
   const activeMaintenance = await Maintenance.findOne({
     machineId: booking.machineId,
     status: { $in: ['SCHEDULED', 'IN_PROGRESS'] },
-    scheduledStart: { $lte: new Date() },
-    scheduledEnd: { $gte: new Date() },
+    scheduledStart: { $lte: now },
+    scheduledEnd: { $gt: now },
   });
 
   let newMachineStatus = MACHINE_STATUS.AVAILABLE;
-  if (activeMaintenance) {
+  if (machine && machine.status === MACHINE_STATUS.OUT_OF_SERVICE) {
+    newMachineStatus = MACHINE_STATUS.OUT_OF_SERVICE;
+  } else if (activeMaintenance) {
     newMachineStatus = MACHINE_STATUS.MAINTENANCE;
+    if (activeMaintenance.status === 'SCHEDULED') {
+      activeMaintenance.status = 'IN_PROGRESS';
+      await activeMaintenance.save();
+    }
   }
 
   await Machine.findByIdAndUpdate(booking.machineId, {
     $set: {
       status: newMachineStatus,
+      isAvailable: newMachineStatus === MACHINE_STATUS.AVAILABLE,
       currentCycleBookingId: null,
       cycleStartTime: null,
       expectedCompletionTime: null,
-      lastStatusUpdate: new Date(),
+      lastStatusUpdate: now,
     },
   });
 

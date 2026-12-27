@@ -45,6 +45,24 @@ async function updateMachineStatus(machineId, newStatus, changedBy, reason = '')
     if (activeBooking) {
       throw new ValidationError('Cannot set machine to AVAILABLE while a cycle is in progress');
     }
+
+    // Close out any active maintenance window if an admin/operator explicitly overrides back to AVAILABLE
+    const now = new Date();
+    await Maintenance.updateMany(
+      {
+        machineId: machine._id,
+        status: { $in: ['SCHEDULED', 'IN_PROGRESS'] },
+        scheduledStart: { $lte: now },
+        scheduledEnd: { $gt: now },
+      },
+      {
+        $set: {
+          status: 'COMPLETED',
+          completedAt: now,
+          resolution: reason || 'Resolved via status override',
+        },
+      }
+    );
   }
 
   machine.status = newStatus;

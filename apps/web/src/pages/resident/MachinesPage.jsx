@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { machineService } from '../../services/machineService';
 import { MachineCard } from '../../components/common/MachineCard';
 import { SearchInput } from '../../components/ui/Controls';
@@ -13,6 +13,7 @@ import toast from 'react-hot-toast';
 
 export function MachinesPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [faultMachine, setFaultMachine] = useState(null);
@@ -48,6 +49,14 @@ export function MachinesPage() {
       setFaultMachine(null);
       setFaultTitle('');
       setFaultDesc('');
+      queryClient.invalidateQueries({ queryKey: ['machines-list'] });
+      queryClient.invalidateQueries({ queryKey: ['machines'] });
+      queryClient.invalidateQueries({ queryKey: ['machines-all'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-machines'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-maintenance'] });
+      queryClient.invalidateQueries({ queryKey: ['staff-maintenance-tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-details'] });
     } catch (err) {
       toast.error(err.message || 'Failed to submit report');
     } finally {
@@ -82,6 +91,7 @@ export function MachinesPage() {
             <option value="AVAILABLE">Available</option>
             <option value="IN_USE">In Use</option>
             <option value="MAINTENANCE">Maintenance</option>
+            <option value="OUT_OF_SERVICE">Out of Service</option>
           </select>
         </div>
       </div>
@@ -102,7 +112,7 @@ export function MachinesPage() {
               machine={machine}
               onBook={(m) => navigate(`/book?machineId=${m._id}`)}
               onReportFault={(m) => setFaultMachine(m)}
-              onViewDetails={(m) => navigate(`/book?machineId=${m._id}`)}
+              onViewDetails={(m) => navigate(`/machines/${m._id}`)}
             />
           ))}
         </div>

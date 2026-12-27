@@ -36,8 +36,26 @@ export function AdminMaintenancePage() {
   const tickets = ticketsData?.data || [];
   const machines = machinesData?.data || [];
 
+  const invalidateMaintenanceQueries = () => {
+    refetch();
+    queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-machines'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-machines-selection'] });
+    queryClient.invalidateQueries({ queryKey: ['machines'] });
+    queryClient.invalidateQueries({ queryKey: ['machines-list'] });
+    queryClient.invalidateQueries({ queryKey: ['machines-all'] });
+    queryClient.invalidateQueries({ queryKey: ['operator-machines'] });
+    queryClient.invalidateQueries({ queryKey: ['staff-maintenance-tasks'] });
+    queryClient.invalidateQueries({ queryKey: ['machine-details'] });
+    queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
+  };
+
   const handleCreate = async (e) => {
     e.preventDefault();
+    if (new Date(scheduledEnd) <= new Date(scheduledStart)) {
+      toast.error('End datetime must be after start datetime');
+      return;
+    }
     setSaving(true);
     try {
       const res = await maintenanceService.createTicket({
@@ -59,12 +77,13 @@ export function AdminMaintenancePage() {
       }
 
       setCreateModal(false);
+      setMachineId('');
       setTitle('');
       setDescription('');
-      refetch();
-      queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-machines'] });
-      queryClient.invalidateQueries({ queryKey: ['machines'] });
+      setPriority('medium');
+      setScheduledStart('');
+      setScheduledEnd('');
+      invalidateMaintenanceQueries();
     } catch (err) {
       toast.error(err.message || 'Scheduling failed');
     } finally {
@@ -76,12 +95,19 @@ export function AdminMaintenancePage() {
     try {
       await maintenanceService.updateTicket(id, { status: 'COMPLETED' });
       toast.success('Ticket marked completed');
-      refetch();
-      queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-machines'] });
-      queryClient.invalidateQueries({ queryKey: ['machines'] });
+      invalidateMaintenanceQueries();
     } catch (err) {
-      toast.error('Failed to complete ticket');
+      toast.error(err.message || 'Failed to complete ticket');
+    }
+  };
+
+  const handleCancelTicket = async (id) => {
+    try {
+      await maintenanceService.updateTicket(id, { status: 'CANCELLED' });
+      toast.success('Maintenance window cancelled');
+      invalidateMaintenanceQueries();
+    } catch (err) {
+      toast.error(err.message || 'Failed to cancel ticket');
     }
   };
 
@@ -132,16 +158,24 @@ export function AdminMaintenancePage() {
                 </div>
               </div>
 
-              {t.status !== 'COMPLETED' && (
-                <div className="mt-4 pt-3 border-t border-slate-100">
+              {t.status !== 'COMPLETED' && t.status !== 'CANCELLED' && (
+                <div className="mt-4 pt-3 border-t border-slate-100 flex gap-2">
                   <Button
                     size="sm"
                     variant="outline"
-                    className="w-full"
+                    className="flex-1"
                     icon={CheckCircle}
                     onClick={() => handleComplete(t._id)}
                   >
                     Mark Resolved
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-rose-600 hover:bg-rose-50"
+                    onClick={() => handleCancelTicket(t._id)}
+                  >
+                    Cancel
                   </Button>
                 </div>
               )}
@@ -176,6 +210,19 @@ export function AdminMaintenancePage() {
             onChange={(e) => setTitle(e.target.value)}
             required
           />
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Priority</label>
+            <select
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 p-2.5 text-sm bg-white"
+            >
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+              <option value="critical">Critical</option>
+            </select>
+          </div>
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Details & Work Required</label>
             <textarea

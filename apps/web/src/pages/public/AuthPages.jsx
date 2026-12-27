@@ -184,13 +184,22 @@ export function RegisterPage() {
 }
 
 export function NotFoundPage() {
+  const { user, isAuthenticated } = useAuth();
+  let homePath = '/';
+  if (isAuthenticated) {
+    if (user?.role === 'admin' || user?.role === 'super_admin') homePath = '/admin';
+    else if (user?.role === 'operator') homePath = '/operator';
+    else if (user?.role === 'maintenance') homePath = '/maintenance/tasks';
+    else homePath = '/dashboard';
+  }
+
   return (
     <div className="min-h-screen flex flex-col items-center justify-center text-center p-6 bg-slate-50">
       <h1 className="text-7xl font-extrabold text-slate-300">404</h1>
       <h2 className="text-xl font-bold text-slate-800 mt-2">Page Not Found</h2>
       <p className="text-sm text-slate-500 mt-1 max-w-sm">The page you are looking for does not exist or has been moved.</p>
-      <Link to="/" className="mt-6">
-        <Button>Back to Home</Button>
+      <Link to={homePath} className="mt-6">
+        <Button>{isAuthenticated ? 'Back to Dashboard' : 'Back to Home'}</Button>
       </Link>
     </div>
   );

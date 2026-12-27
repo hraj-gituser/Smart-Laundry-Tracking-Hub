@@ -14,9 +14,10 @@ router.use(authenticate);
 
 // All authenticated users can view machines
 router.get('/', machineController.listMachines);
-router.get('/:id', machineController.getMachine);
+router.get('/:id/details', machineController.getMachineDetails);
 router.get('/:id/history', machineController.getMachineHistory);
 router.get('/:id/availability', machineController.getMachineAvailability);
+router.get('/:id', machineController.getMachine);
 
 // Any user can report a fault
 router.post('/:id/fault-reports', validate(reportFaultSchema), machineController.reportFault);
