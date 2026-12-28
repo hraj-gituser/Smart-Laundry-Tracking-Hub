@@ -1,16 +1,19 @@
 /**
  * @file Auth Service
- * @description Business logic for authentication: JWT generation, refresh token
- * rotation/revocation, and password reset token management.
+ * @description Business logic for authentication: JWT generation with `jti` + `sessionId`,
+ * MongoDB Session tracking, refresh token rotation/revocation, Redis blocklist, and password reset.
  */
+
+'use strict';
 
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const bcrypt = require('bcryptjs');
 const config = require('../../config');
 const logger = require('../../utils/logger');
 const { AuthError, NotFoundError } = require('../../utils/errors');
 const User = require('../users/user.model');
+const Session = require('./session.model');
+const tokenBlocklist = require('./tokenBlocklist.service');
 
 /**
  * Hash a token using SHA-256
@@ -21,21 +24,36 @@ function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
+function getRefreshExpiresAt() {
+  const seconds = tokenBlocklist.parseDurationSeconds(
+    config.jwt.refreshExpiry || '7d',
+    7 * 24 * 60 * 60
+  );
+  return new Date(Date.now() + seconds * 1000);
+}
+
 /**
- * Generate an access token for a user
+ * Generate an access token for a user, including a unique `jti` and optional `sessionId`
+ * so individual tokens and sessions can be blacklisted in Redis on logout.
  * @param {Object} user - The user document
- * @param {string} user._id - User ID
- * @param {string} user.email - User email
- * @param {string} user.role - User role
- * @param {string} [user.societyId] - Society ID
+ * @param {string|null} [sessionId] - Associated Session document ID
  * @returns {string} Signed JWT access token
  */
-function generateAccessToken(user) {
+function generateAccessToken(user, sessionId = null) {
+  const nowMs = Date.now();
+  const revokedBeforeMs = user.tokensRevokedBefore
+    ? new Date(user.tokensRevokedBefore).getTime()
+    : 0;
+  const iatMs = Math.max(nowMs, revokedBeforeMs + 1);
+
   const payload = {
     id: user._id.toString(),
     email: user.email,
     role: user.role,
     societyId: user.societyId ? user.societyId.toString() : null,
+    jti: crypto.randomUUID(),
+    iatMs,
+    ...(sessionId ? { sessionId: sessionId.toString() } : {}),
   };
 
   return jwt.sign(payload, config.jwt.accessSecret, {
@@ -44,44 +62,67 @@ function generateAccessToken(user) {
 }
 
 /**
- * Generate a refresh token for a user and persist its hash in the DB
+ * Generate a refresh token, create a Session record, and persist its hash
  * @param {Object} user - The user document
- * @param {string} user._id - User ID
- * @returns {Promise<string>} The plain refresh token (to be sent as cookie)
+ * @param {Object} [meta] - Optional request metadata ({ ip, userAgent })
+ * @returns {Promise<string>} The plain refresh token (to be sent as HttpOnly cookie)
  */
-async function generateRefreshToken(user) {
-  const payload = {
-    id: user._id.toString(),
-    type: 'refresh',
-  };
+async function generateRefreshToken(user, meta = {}) {
+  const { refreshToken } = await createSessionAndTokens(user, meta);
+  return refreshToken;
+}
 
-  const refreshToken = jwt.sign(payload, config.jwt.refreshSecret, {
-    expiresIn: config.jwt.refreshExpiry || '7d',
-  });
+/**
+ * Create a new device Session and issue paired access + refresh tokens
+ * @param {Object} user - The user document
+ * @param {Object} [meta] - Optional { ip, userAgent }
+ * @returns {Promise<{ accessToken: string, refreshToken: string, session: Object }>}
+ */
+async function createSessionAndTokens(user, meta = {}) {
+  const refreshToken = jwt.sign(
+    {
+      id: user._id.toString(),
+      type: 'refresh',
+      jti: crypto.randomUUID(),
+    },
+    config.jwt.refreshSecret,
+    {
+      expiresIn: config.jwt.refreshExpiry || '7d',
+    }
+  );
 
   const hashedToken = hashToken(refreshToken);
+  const expiresAt = getRefreshExpiresAt();
+
+  const session = await Session.create({
+    user: user._id,
+    refreshTokenHash: hashedToken,
+    ip: meta.ip || null,
+    userAgent: meta.userAgent || null,
+    expiresAt,
+  });
 
   await User.findByIdAndUpdate(user._id, {
     $push: {
       refreshTokens: {
         token: hashedToken,
         createdAt: new Date(),
+        expiresAt,
       },
     },
   });
 
-  logger.debug(`Refresh token generated for user ${user._id}`);
-  return refreshToken;
+  const accessToken = generateAccessToken(user, session._id);
+  logger.debug(`Session ${session._id} & refresh token created for user ${user._id}`);
+
+  return { accessToken, refreshToken, session };
 }
 
 /**
- * Rotate a refresh token: verify the old one, remove it, and issue a new one
- * @param {string} userId - The user ID
- * @param {string} oldToken - The old plain refresh token
- * @returns {Promise<{accessToken: string, refreshToken: string}>} New token pair
- * @throws {AuthError} If token is invalid or user not found
+ * Rotate a refresh token: verify old one, verify active Session, rotate hash, and issue new pair.
+ * If token reuse (revoked session) is detected, revoke ALL sessions and access tokens immediately.
  */
-async function rotateRefreshToken(userId, oldToken) {
+async function rotateRefreshToken(userId, oldToken, meta = {}) {
   let decoded;
   try {
     decoded = jwt.verify(oldToken, config.jwt.refreshSecret);
@@ -95,29 +136,142 @@ async function rotateRefreshToken(userId, oldToken) {
   }
 
   const hashedOld = hashToken(oldToken);
+  const now = new Date();
 
-  const user = await User.findOneAndUpdate(
+  const newRefreshToken = jwt.sign(
     {
-      _id: userId,
-      'refreshTokens.token': hashedOld,
+      id: userId.toString(),
+      type: 'refresh',
+      jti: crypto.randomUUID(),
+    },
+    config.jwt.refreshSecret,
+    {
+      expiresIn: config.jwt.refreshExpiry || '7d',
+    }
+  );
+  const newRefreshTokenHash = hashToken(newRefreshToken);
+  const newExpiresAt = getRefreshExpiresAt();
+
+  // Atomically rotate active Session document
+  const session = await Session.findOneAndUpdate(
+    {
+      user: userId,
+      refreshTokenHash: hashedOld,
+      revoked: false,
+      expiresAt: { $gt: now },
     },
     {
-      $pull: { refreshTokens: { token: hashedOld } },
+      $set: {
+        refreshTokenHash: newRefreshTokenHash,
+        expiresAt: newExpiresAt,
+        lastUsedAt: now,
+        ...(meta.ip ? { ip: meta.ip } : {}),
+        ...(meta.userAgent ? { userAgent: meta.userAgent } : {}),
+      },
     },
     { new: true }
   );
 
-  if (!user) {
-    // Possible token reuse detected — revoke all tokens for safety
-    await User.findByIdAndUpdate(userId, { $set: { refreshTokens: [] } });
-    logger.warn(`Refresh token reuse detected for user ${userId}. All tokens revoked.`);
+  let user;
+  if (session) {
+    user = await User.findByIdAndUpdate(
+      userId,
+      { $pull: { refreshTokens: { token: hashedOld } } },
+      { new: true }
+    );
+    if (user) {
+      await User.findByIdAndUpdate(userId, {
+        $push: {
+          refreshTokens: {
+            token: newRefreshTokenHash,
+            createdAt: now,
+            expiresAt: newExpiresAt,
+          },
+        },
+      });
+    }
+  } else {
+    // Legacy compatibility: check embedded User.refreshTokens if no Session existed
+    user = await User.findOneAndUpdate(
+      { _id: userId, 'refreshTokens.token': hashedOld },
+      { $pull: { refreshTokens: { token: hashedOld } } },
+      { new: true }
+    );
+
+    if (user) {
+      await Session.create({
+        user: user._id,
+        refreshTokenHash: newRefreshTokenHash,
+        ip: meta.ip || null,
+        userAgent: meta.userAgent || null,
+        expiresAt: newExpiresAt,
+      });
+      await User.findByIdAndUpdate(user._id, {
+        $push: {
+          refreshTokens: {
+            token: newRefreshTokenHash,
+            createdAt: now,
+            expiresAt: newExpiresAt,
+          },
+        },
+      });
+    }
+  }
+
+  if (!user || !user.isActive) {
+    await revokeAllRefreshTokens(userId);
+    logger.warn(`Refresh token reuse or invalid session for user ${userId}. All sessions revoked.`);
     throw new AuthError('Refresh token reuse detected. All sessions revoked.');
   }
 
-  const accessToken = generateAccessToken(user);
-  const refreshToken = await generateRefreshToken(user);
+  const accessToken = generateAccessToken(user, session ? session._id : null);
 
-  return { accessToken, refreshToken };
+  return { accessToken, refreshToken: newRefreshToken, session, user };
+}
+
+/**
+ * Revoke a single session: revoke its Session doc + refresh token, and blacklist its
+ * access token (`jti`) & `sessionId` in Redis with automatic TTL.
+ */
+async function logoutSession({ userId, refreshToken = null, decodedAccessToken = null, rawAccessToken = null }) {
+  const now = new Date();
+  let revokedSessionId = decodedAccessToken?.sessionId || null;
+
+  if (refreshToken) {
+    const hashedToken = hashToken(refreshToken);
+    const updatedSession = await Session.findOneAndUpdate(
+      { user: userId, refreshTokenHash: hashedToken, revoked: false },
+      { $set: { revoked: true, revokedAt: now } },
+      { new: true }
+    );
+    if (updatedSession) {
+      revokedSessionId = updatedSession._id.toString();
+    }
+
+    await User.findByIdAndUpdate(userId, {
+      $pull: { refreshTokens: { token: hashedToken } },
+    });
+  } else if (revokedSessionId) {
+    await Session.findOneAndUpdate(
+      { _id: revokedSessionId, user: userId, revoked: false },
+      { $set: { revoked: true, revokedAt: now } }
+    );
+  }
+
+  if (decodedAccessToken || rawAccessToken) {
+    await tokenBlocklist.blacklistAccessToken({
+      jti: decodedAccessToken?.jti,
+      exp: decodedAccessToken?.exp,
+      rawToken: rawAccessToken,
+    });
+  }
+
+  if (revokedSessionId) {
+    await tokenBlocklist.blacklistSession(revokedSessionId);
+  }
+
+  logger.info(`Session logged out for user ${userId} (session=${revokedSessionId || 'n/a'})`);
+  return { userId, sessionId: revokedSessionId };
 }
 
 /**
@@ -127,26 +281,46 @@ async function rotateRefreshToken(userId, oldToken) {
  * @returns {Promise<void>}
  */
 async function revokeRefreshToken(userId, token) {
-  const hashedToken = hashToken(token);
-
-  await User.findByIdAndUpdate(userId, {
-    $pull: { refreshTokens: { token: hashedToken } },
-  });
-
-  logger.debug(`Refresh token revoked for user ${userId}`);
+  await logoutSession({ userId, refreshToken: token });
 }
 
 /**
- * Revoke all refresh tokens for a user (logout from all devices)
+ * Revoke ALL refresh sessions AND invalidate ALL active access tokens across devices
+ * (via Redis TTL blocklist + User.tokensRevokedBefore)
  * @param {string} userId - The user ID
+ * @param {Object} [opts] - Optional current access token details ({ decodedAccessToken, rawAccessToken })
  * @returns {Promise<void>}
  */
-async function revokeAllRefreshTokens(userId) {
-  await User.findByIdAndUpdate(userId, {
-    $set: { refreshTokens: [] },
-  });
+async function revokeAllRefreshTokens(userId, opts = {}) {
+  const now = new Date();
+  const revokedAtMs = now.getTime();
 
-  logger.info(`All refresh tokens revoked for user ${userId}`);
+  await Promise.all([
+    Session.updateMany(
+      { user: userId, revoked: false },
+      { $set: { revoked: true, revokedAt: now } }
+    ),
+    User.findByIdAndUpdate(userId, {
+      $set: {
+        refreshTokens: [],
+        tokensRevokedBefore: now,
+      },
+    }),
+    tokenBlocklist.revokeAllUserAccessTokens(userId.toString(), revokedAtMs),
+  ]);
+
+  if (opts.decodedAccessToken || opts.rawAccessToken) {
+    await tokenBlocklist.blacklistAccessToken({
+      jti: opts.decodedAccessToken?.jti,
+      exp: opts.decodedAccessToken?.exp,
+      rawToken: opts.rawAccessToken,
+    });
+    if (opts.decodedAccessToken?.sessionId) {
+      await tokenBlocklist.blacklistSession(opts.decodedAccessToken.sessionId);
+    }
+  }
+
+  logger.info(`All sessions and refresh tokens revoked for user ${userId}`);
 }
 
 /**
@@ -196,7 +370,9 @@ async function verifyPasswordResetToken(token) {
 module.exports = {
   generateAccessToken,
   generateRefreshToken,
+  createSessionAndTokens,
   rotateRefreshToken,
+  logoutSession,
   revokeRefreshToken,
   revokeAllRefreshTokens,
   generatePasswordResetToken,

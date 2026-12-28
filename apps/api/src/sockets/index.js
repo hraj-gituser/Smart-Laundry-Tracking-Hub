@@ -8,6 +8,9 @@ const jwt = require('jsonwebtoken');
 const config = require('../config');
 const logger = require('../utils/logger');
 const { SOCKET_EVENTS } = require('@smart-laundry/shared');
+const User = require('../modules/users/user.model');
+const Session = require('../modules/auth/session.model');
+const tokenBlocklist = require('../modules/auth/tokenBlocklist.service');
 
 let io = null;
 
@@ -22,23 +25,54 @@ function initializeSocket(httpServer) {
     pingInterval: 25000,
   });
 
-  // Authentication middleware
-  io.use((socket, next) => {
-    const token = socket.handshake.auth?.token || socket.handshake.headers?.authorization?.replace('Bearer ', '');
+  // Authentication & blocklist verification middleware
+  io.use(async (socket, next) => {
+    const token =
+      socket.handshake.auth?.token ||
+      socket.handshake.headers?.authorization?.replace('Bearer ', '');
     if (!token) {
       return next(new Error('Authentication required'));
     }
     try {
       const decoded = jwt.verify(token, config.jwt.accessSecret);
+      const userId = decoded.sub || decoded.id || decoded.userId;
+      if (!userId) {
+        return next(new Error('Invalid token payload'));
+      }
+
+      const user = await User.findById(userId).select('isActive status tokensRevokedBefore societyId');
+      if (!user || user.isActive === false || user.status === 'blocked') {
+        return next(new Error('Account disabled or not found'));
+      }
+
+      const revokeStatus = await tokenBlocklist.isTokenRevoked(decoded, token, user);
+      if (revokeStatus.revoked) {
+        return next(new Error(revokeStatus.reason || 'Token revoked'));
+      }
+
+      if (decoded.sessionId) {
+        const activeSession = await Session.exists({
+          _id: decoded.sessionId,
+          user: user._id,
+          revoked: false,
+        });
+        if (!activeSession) {
+          return next(new Error('Session revoked'));
+        }
+      }
+
       socket.user = decoded;
+      socket.userId = userId.toString();
+      socket.sessionId = decoded.sessionId || null;
+      socket.jti = decoded.jti || null;
       next();
-    } catch (err) {
+    } catch (_err) {
       next(new Error('Invalid or expired token'));
     }
   });
 
   io.on('connection', (socket) => {
-    const userId = socket.user.id;
+    const userId = socket.userId || socket.user.id || socket.user.sub;
     const societyId = socket.user.societyId;
 
     logger.info(`Socket connected: user=${userId} socket=${socket.id}`);
@@ -98,4 +132,39 @@ function getIO() {
   return io;
 }
 
-module.exports = { initializeSocket, getIO };
+/**
+ * Forcefully disconnect active WebSocket connection(s) for a user when they log out
+ * or revoke all sessions (prevents lingering socket access on compromised sessions).
+ *
+ * @param {string} userId - Target user ID
+ * @param {Object} [options]
+ * @param {string|null} [options.sessionId] - If set, only disconnect sockets bound to this session
+ * @param {string} [options.reason] - Disconnect reason sent to the client
+ * @returns {Promise<number>} Number of disconnected sockets
+ */
+async function disconnectUserSockets(userId, { sessionId = null, reason = 'Session logged out' } = {}) {
+  if (!io || !userId) return 0;
+
+  try {
+    const sockets = await io.in(`user:${userId.toString()}`).fetchSockets();
+    let count = 0;
+
+    for (const sock of sockets) {
+      if (!sessionId || sock.sessionId === sessionId || !sock.sessionId) {
+        sock.emit('auth:force_logout', { reason });
+        sock.disconnect(true);
+        count++;
+      }
+    }
+
+    if (count > 0) {
+      logger.info(`Disconnected ${count} WebSocket(s) for user=${userId} (${reason})`);
+    }
+    return count;
+  } catch (err) {
+    logger.warn(`Failed to disconnect sockets for user=${userId}: ${err.message}`);
+    return 0;
+  }
+}
+
+module.exports = { initializeSocket, getIO, disconnectUserSockets };

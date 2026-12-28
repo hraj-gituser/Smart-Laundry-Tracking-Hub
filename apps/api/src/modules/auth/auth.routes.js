@@ -5,7 +5,8 @@
 
 const { Router } = require('express');
 const authController = require('./auth.controller');
-const { authenticate } = require('../../middleware/auth');
+const { authenticate, authenticateLogout } = require('../../middleware/auth');
+const { verifyCsrf } = require('../../middleware/csrf');
 const validate = require('../../middleware/validate');
 const {
   registerSchema,
@@ -39,22 +40,33 @@ router.post(
 
 /**
  * POST /auth/refresh
- * Refresh the access token using the refresh token cookie
+ * Refresh the access token using the refresh token cookie (CSRF-protected)
  */
 router.post(
   '/refresh',
+  verifyCsrf,
   validate(refreshSchema),
   authController.refreshToken
 );
 
 /**
  * POST /auth/logout
- * Revoke refresh token and clear session cookie
+ * Revoke session + refresh token, blacklist access token, disconnect socket, clear cookie
  */
 router.post(
   '/logout',
-  authenticate,
+  authenticateLogout,
   authController.logout
+);
+
+/**
+ * POST /auth/logout-all
+ * Revoke all active sessions and access tokens across every device & disconnect sockets
+ */
+router.post(
+  '/logout-all',
+  authenticateLogout,
+  authController.logoutAll
 );
 
 /**

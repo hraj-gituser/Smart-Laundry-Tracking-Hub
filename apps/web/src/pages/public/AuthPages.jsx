@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../../hooks/useAuth';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { useAuth, getHomePathForRole } from '../../hooks/useAuth';
 import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 import { Card, CardBody } from '../../components/ui/Card';
@@ -8,11 +8,15 @@ import { WashingMachine, Mail, Lock } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, user, isAuthenticated, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+
+  if (!authLoading && isAuthenticated) {
+    return <Navigate to={getHomePathForRole(user?.role)} replace />;
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -94,13 +98,17 @@ export function LoginPage() {
 }
 
 export function RegisterPage() {
-  const { register } = useAuth();
+  const { register, user, isAuthenticated, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+
+  if (!authLoading && isAuthenticated) {
+    return <Navigate to={getHomePathForRole(user?.role)} replace />;
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault();

@@ -5,11 +5,12 @@
 
 const config = require('../../config');
 const logger = require('../../utils/logger');
-const { successResponse, errorResponse } = require('@smart-laundry/shared');
+const { successResponse } = require('@smart-laundry/shared');
 const { AuthError, NotFoundError, ConflictError } = require('../../utils/errors');
 const User = require('../users/user.model');
 const Society = require('../societies/society.model');
 const authService = require('./auth.service');
+const { disconnectUserSockets } = require('../../sockets');
 
 /**
  * Build cookie options for the refresh token
@@ -81,9 +82,11 @@ async function register(req, res, next) {
       room,
     });
 
-    // Generate tokens
-    const accessToken = authService.generateAccessToken(user);
-    const refreshToken = await authService.generateRefreshToken(user);
+    // Generate session & tokens
+    const { accessToken, refreshToken } = await authService.createSessionAndTokens(user, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
 
     // Set refresh token cookie
     res.cookie('refreshToken', refreshToken, getRefreshCookieOptions());
@@ -131,9 +134,11 @@ async function login(req, res, next) {
       throw new AuthError('Invalid email or password');
     }
 
-    // Generate tokens
-    const accessToken = authService.generateAccessToken(user);
-    const refreshToken = await authService.generateRefreshToken(user);
+    // Generate session & tokens
+    const { accessToken, refreshToken } = await authService.createSessionAndTokens(user, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
 
     // Set refresh token cookie
     res.cookie('refreshToken', refreshToken, getRefreshCookieOptions());
@@ -181,7 +186,10 @@ async function refreshToken(req, res, next) {
       throw new AuthError('Invalid or expired refresh token');
     }
 
-    const result = await authService.rotateRefreshToken(decoded.id, token);
+    const result = await authService.rotateRefreshToken(decoded.id, token, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
 
     // Set new refresh token cookie
     res.cookie('refreshToken', result.refreshToken, getRefreshCookieOptions());
@@ -190,6 +198,7 @@ async function refreshToken(req, res, next) {
       successResponse(
         {
           accessToken: result.accessToken,
+          user: result.user ? sanitizeUser(result.user) : undefined,
         },
         'Token refreshed successfully'
       )
@@ -201,18 +210,26 @@ async function refreshToken(req, res, next) {
 
 /**
  * POST /auth/logout
- * Revoke refresh token and clear cookie
- * @param {import('express').Request} req
- * @param {import('express').Response} res
- * @param {import('express').NextFunction} next
+ * Revoke current session/refresh token, add current access token (jti) to Redis blocklist,
+ * clear HttpOnly cookie, and disconnect active WebSocket connection(s) for this session.
  */
 async function logout(req, res, next) {
   try {
     const token = req.cookies && req.cookies.refreshToken;
+    const userId = (req.user?.id || req.user?._id || '').toString();
 
-    if (token) {
-      await authService.revokeRefreshToken(req.user.id || req.user._id, token);
-    }
+    const { sessionId } = await authService.logoutSession({
+      userId,
+      refreshToken: token,
+      decodedAccessToken: req.auth || null,
+      rawAccessToken: req.accessToken || null,
+    });
+
+    // Immediately disconnect active WebSocket(s) for this user session
+    await disconnectUserSockets(userId, {
+      sessionId: sessionId || req.auth?.sessionId || null,
+      reason: 'Logged out',
+    });
 
     // Clear the refresh token cookie
     const sameSite = config.cookie.sameSite || (config.env === 'production' ? 'none' : 'lax');
@@ -224,9 +241,48 @@ async function logout(req, res, next) {
       path: '/api/v1/auth',
     });
 
-    logger.info(`User logged out: ${req.user.email || req.user.id}`);
+    logger.info(`User logged out: ${req.user?.email || userId}`);
 
-    return res.status(200).json(successResponse('Logged out successfully'));
+    return res.status(200).json(successResponse({ loggedOut: true }, 'Logged out successfully'));
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /auth/logout-all
+ * Revoke ALL active sessions and refresh tokens across every device, blacklist all
+ * outstanding access tokens in Redis + DB, clear cookie, and disconnect all WebSockets.
+ */
+async function logoutAll(req, res, next) {
+  try {
+    const userId = (req.user?.id || req.user?._id || '').toString();
+
+    await authService.revokeAllRefreshTokens(userId, {
+      decodedAccessToken: req.auth || null,
+      rawAccessToken: req.accessToken || null,
+    });
+
+    // Disconnect ALL live WebSocket connections belonging to this user on every device
+    await disconnectUserSockets(userId, {
+      reason: 'Logged out from all devices',
+    });
+
+    // Clear the refresh token cookie
+    const sameSite = config.cookie.sameSite || (config.env === 'production' ? 'none' : 'lax');
+    const secure = config.cookie.secure || sameSite === 'none';
+    res.clearCookie('refreshToken', {
+      httpOnly: true,
+      secure,
+      sameSite,
+      path: '/api/v1/auth',
+    });
+
+    logger.info(`User logged out from all devices: ${req.user?.email || userId}`);
+
+    return res
+      .status(200)
+      .json(successResponse({ loggedOutAll: true }, 'Logged out from all devices successfully'));
   } catch (err) {
     next(err);
   }
@@ -321,13 +377,16 @@ async function resetPassword(req, res, next) {
     user.passwordResetExpires = undefined;
     await user.save();
 
-    // Revoke all refresh tokens (force re-login on all devices)
+    // Revoke all sessions, refresh tokens, and access tokens (force re-login on all devices)
     await authService.revokeAllRefreshTokens(user._id);
+    await disconnectUserSockets(user._id.toString(), {
+      reason: 'Password reset — please log in again',
+    });
 
     logger.info(`Password reset successfully for user: ${user.email}`);
 
     return res.status(200).json(
-      successResponse('Password has been reset successfully. Please log in with your new password.')
+      successResponse(null, 'Password has been reset successfully. Please log in with your new password.')
     );
   } catch (err) {
     next(err);
@@ -339,6 +398,7 @@ module.exports = {
   login,
   refreshToken,
   logout,
+  logoutAll,
   getMe,
   forgotPassword,
   resetPassword,

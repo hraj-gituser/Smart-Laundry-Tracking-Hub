@@ -7,6 +7,9 @@ const jwt = require('jsonwebtoken');
 const config = require('../config');
 const logger = require('../utils/logger');
 const User = require('../modules/users/user.model');
+const Session = require('../modules/auth/session.model');
+const tokenBlocklist = require('../modules/auth/tokenBlocklist.service');
+const { verifyCsrf } = require('./csrf');
 
 /**
  * Authenticate middleware.
@@ -94,7 +97,37 @@ const authenticate = async (req, res, next) => {
       });
     }
 
+    // Check Redis/local TTL blocklist & user-wide revocation timestamp
+    const revokeStatus = await tokenBlocklist.isTokenRevoked(decoded, token, user);
+    if (revokeStatus.revoked) {
+      return res.status(401).json({
+        success: false,
+        message: revokeStatus.reason || 'Token has been revoked. Please log in again.',
+        code: 'AUTH_TOKEN_REVOKED',
+        errors: null,
+      });
+    }
+
+    // Durable fallback when Redis is unavailable: verify the session wasn't logged out
+    if (decoded.sessionId) {
+      const activeSession = await Session.exists({
+        _id: decoded.sessionId,
+        user: user._id,
+        revoked: false,
+      });
+      if (!activeSession) {
+        return res.status(401).json({
+          success: false,
+          message: 'Session has been logged out. Please log in again.',
+          code: 'AUTH_TOKEN_REVOKED',
+          errors: null,
+        });
+      }
+    }
+
     req.user = user;
+    req.auth = decoded;
+    req.accessToken = token;
     next();
   } catch (error) {
     logger.error('Authentication middleware error:', error);
@@ -200,7 +233,27 @@ const optionalAuth = async (req, res, next) => {
       return next();
     }
 
+    const revokeStatus = await tokenBlocklist.isTokenRevoked(decoded, token, user);
+    if (revokeStatus.revoked) {
+      req.user = null;
+      return next();
+    }
+
+    if (decoded.sessionId) {
+      const activeSession = await Session.exists({
+        _id: decoded.sessionId,
+        user: user._id,
+        revoked: false,
+      });
+      if (!activeSession) {
+        req.user = null;
+        return next();
+      }
+    }
+
     req.user = user;
+    req.auth = decoded;
+    req.accessToken = token;
     next();
   } catch (error) {
     logger.error('Optional auth middleware error:', error);
@@ -209,8 +262,56 @@ const optionalAuth = async (req, res, next) => {
   }
 };
 
+/**
+ * Auth middleware for `/logout` and `/logout-all`.
+ * Allows authenticating via Bearer access token OR (when CSRF-verified) via `refreshToken` cookie,
+ * so even users whose 15-minute access token just expired can cleanly revoke their session & disconnect sockets.
+ */
+const authenticateLogout = async (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return authenticate(req, res, next);
+  }
+
+  const refreshCookie = req.cookies && req.cookies.refreshToken;
+  if (!refreshCookie) {
+    return res.status(401).json({
+      success: false,
+      message: 'Authentication required. No token provided.',
+      code: 'AUTH_TOKEN_MISSING',
+      errors: null,
+    });
+  }
+
+  // Cookie-only logout must pass CSRF protection (Origin/Referer + custom header)
+  return verifyCsrf(req, res, async () => {
+    try {
+      const decoded = jwt.verify(refreshCookie, config.jwt.refreshSecret);
+      const user = await User.findById(decoded.id).select('-password');
+      if (!user || user.isActive === false) {
+        return res.status(401).json({
+          success: false,
+          message: 'Invalid authentication session.',
+          code: 'AUTH_TOKEN_INVALID',
+          errors: null,
+        });
+      }
+      req.user = user;
+      return next();
+    } catch (_err) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid or expired refresh token.',
+        code: 'AUTH_TOKEN_INVALID',
+        errors: null,
+      });
+    }
+  });
+};
+
 module.exports = {
   authenticate,
   authorize,
   optionalAuth,
+  authenticateLogout,
 };

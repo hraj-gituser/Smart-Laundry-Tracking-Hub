@@ -1,4 +1,5 @@
-import api, { setAccessToken } from '../lib/api';
+import api, { setAccessToken, refreshAccessToken } from '../lib/api';
+import { disconnectSocket } from '../lib/socket';
 
 export const authService = {
   async register(data) {
@@ -22,6 +23,16 @@ export const authService = {
       await api.post('/auth/logout');
     } finally {
       setAccessToken(null);
+      disconnectSocket();
+    }
+  },
+
+  async logoutAll() {
+    try {
+      await api.post('/auth/logout-all');
+    } finally {
+      setAccessToken(null);
+      disconnectSocket();
     }
   },
 
@@ -31,10 +42,6 @@ export const authService = {
   },
 
   async refreshToken() {
-    const res = await api.post('/auth/refresh');
-    if (res.data?.accessToken) {
-      setAccessToken(res.data.accessToken);
-    }
-    return res.data;
+    return refreshAccessToken();
   },
 };

@@ -100,6 +100,10 @@ const userSchema = new Schema(
       default: true,
     },
     refreshTokens: [refreshTokenSchema],
+    tokensRevokedBefore: {
+      type: Date,
+      default: null,
+    },
     lastLogin: {
       type: Date,
     },

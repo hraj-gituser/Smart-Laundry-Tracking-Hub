@@ -18,6 +18,7 @@ const api = axios.create({
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
   },
 });
 
@@ -33,6 +34,7 @@ api.interceptors.request.use(
 
 let isRefreshing = false;
 let failedQueue = [];
+let inflightRefreshPromise = null;
 
 const processQueue = (error, token = null) => {
   failedQueue.forEach((prom) => {
@@ -45,12 +47,44 @@ const processQueue = (error, token = null) => {
   failedQueue = [];
 };
 
+export const refreshAccessToken = async () => {
+  if (inflightRefreshPromise) {
+    return inflightRefreshPromise;
+  }
+
+  inflightRefreshPromise = (async () => {
+    const refreshResponse = await axios.post(
+      api.defaults.baseURL + '/auth/refresh',
+      {},
+      {
+        withCredentials: true,
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      }
+    );
+    const payload = refreshResponse.data?.data;
+    if (payload?.accessToken) {
+      setAccessToken(payload.accessToken);
+    }
+    return payload;
+  })().finally(() => {
+    inflightRefreshPromise = null;
+  });
+
+  return inflightRefreshPromise;
+};
+
 api.interceptors.response.use(
   (response) => response.data,
   async (error) => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry && !originalRequest.url.includes('/auth/login')) {
+    const reqUrl = originalRequest?.url || '';
+    const isAuthLifecycleReq =
+      reqUrl.includes('/auth/login') ||
+      reqUrl.includes('/auth/refresh') ||
+      reqUrl.includes('/auth/logout');
+
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthLifecycleReq) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });
@@ -66,13 +100,8 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const refreshResponse = await axios.post(
-          api.defaults.baseURL + '/auth/refresh',
-          {},
-          { withCredentials: true }
-        );
-        const newAccessToken = refreshResponse.data?.data?.accessToken;
-        setAccessToken(newAccessToken);
+        const payload = await refreshAccessToken();
+        const newAccessToken = payload?.accessToken;
         processQueue(null, newAccessToken);
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
         return api(originalRequest);

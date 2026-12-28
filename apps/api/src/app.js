@@ -32,7 +32,14 @@ app.use(cors({
   origin: config.cors.origin,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Idempotency-Key'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'X-Request-Id',
+    'X-Idempotency-Key',
+    'X-Requested-With',
+    'X-CSRF-Protection',
+  ],
 }));
 app.use(cookieParser());
 app.use(express.json({ limit: '10mb' }));

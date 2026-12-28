@@ -1,9 +1,16 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
+import { useAuth, getHomePathForRole } from '../../hooks/useAuth';
 import { WashingMachine, Clock, ShieldCheck, Wifi, ArrowRight } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 
 export function LandingPage() {
+  const { user, isAuthenticated, loading } = useAuth();
+
+  if (!loading && isAuthenticated) {
+    return <Navigate to={getHomePathForRole(user?.role)} replace />;
+  }
+
   return (
     <div className="flex-1 flex flex-col">
       <header className="px-6 py-4 flex items-center justify-between border-b border-slate-100 max-w-7xl mx-auto w-full">

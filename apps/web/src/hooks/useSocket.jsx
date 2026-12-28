@@ -1,22 +1,22 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { getSocket } from '../lib/socket';
+import { getSocket, disconnectSocket } from '../lib/socket';
 import { useAuth } from './useAuth';
 import { SOCKET_EVENTS } from '../lib/constants';
+import toast from 'react-hot-toast';
 
 const SocketContext = createContext(null);
 
 export function SocketProvider({ children }) {
-  const { user } = useAuth();
+  const { user, forceClearAuth } = useAuth();
   const queryClient = useQueryClient();
   const [socket, setSocket] = useState(null);
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     if (!user) {
-      if (socket) {
-        socket.disconnect();
-      }
+      disconnectSocket();
+      setConnected(false);
       return;
     }
 
@@ -32,6 +32,13 @@ export function SocketProvider({ children }) {
 
     const onDisconnect = () => {
       setConnected(false);
+    };
+
+    const onForceLogout = (payload) => {
+      queryClient.clear();
+      forceClearAuth();
+      setConnected(false);
+      toast.error(payload?.reason || 'Your session was logged out.');
     };
 
     const refreshData = () => {
@@ -67,6 +74,7 @@ export function SocketProvider({ children }) {
 
     s.on('connect', onConnect);
     s.on('disconnect', onDisconnect);
+    s.on('auth:force_logout', onForceLogout);
     eventsToWatch.forEach((evt) => s.on(evt, refreshData));
 
     setSocket(s);
@@ -74,10 +82,11 @@ export function SocketProvider({ children }) {
     return () => {
       s.off('connect', onConnect);
       s.off('disconnect', onDisconnect);
+      s.off('auth:force_logout', onForceLogout);
       eventsToWatch.forEach((evt) => s.off(evt, refreshData));
       s.disconnect();
     };
-  }, [user, queryClient]);
+  }, [user, queryClient, forceClearAuth]);
 
   return (
     <SocketContext.Provider value={{ socket, connected }}>
