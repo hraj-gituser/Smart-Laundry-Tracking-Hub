@@ -151,8 +151,19 @@ async function disconnectUserSockets(userId, { sessionId = null, reason = 'Sessi
 
     for (const sock of sockets) {
       if (!sessionId || sock.sessionId === sessionId || !sock.sessionId) {
+        // Leave all society/data rooms immediately so no further broadcasts leak
+        for (const room of sock.rooms) {
+          if (room !== sock.id) {
+            sock.leave(room);
+          }
+        }
         sock.emit('auth:force_logout', { reason });
-        sock.disconnect(true);
+        // Allow the WebSocket frame to flush over TLS/reverse-proxy before closing transport
+        setTimeout(() => {
+          try {
+            sock.disconnect(true);
+          } catch (_e) { /* already disconnected */ }
+        }, 150);
         count++;
       }
     }

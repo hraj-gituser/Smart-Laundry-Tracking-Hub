@@ -2,12 +2,17 @@ import axios from 'axios';
 
 // In-memory access token storage
 let accessToken = null;
+let authFailureHandler = null;
 
 export const setAccessToken = (token) => {
   accessToken = token;
 };
 
 export const getAccessToken = () => accessToken;
+
+export const setAuthFailureHandler = (handler) => {
+  authFailureHandler = handler;
+};
 
 const rawApiUrl = import.meta.env.VITE_API_URL
   ? import.meta.env.VITE_API_URL.replace(/\/+$/, '')
@@ -108,6 +113,9 @@ api.interceptors.response.use(
       } catch (refreshErr) {
         processQueue(refreshErr, null);
         setAccessToken(null);
+        if (typeof authFailureHandler === 'function') {
+          authFailureHandler();
+        }
         return Promise.reject(refreshErr);
       } finally {
         isRefreshing = false;

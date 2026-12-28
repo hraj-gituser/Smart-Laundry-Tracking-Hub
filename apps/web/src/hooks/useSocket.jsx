@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getSocket, disconnectSocket } from '../lib/socket';
 import { useAuth } from './useAuth';
+import { authService } from '../services/authService';
 import { SOCKET_EVENTS } from '../lib/constants';
 import toast from 'react-hot-toast';
 
@@ -21,7 +22,16 @@ export function SocketProvider({ children }) {
     }
 
     const s = getSocket();
-    s.connect();
+    let handledForceLogout = false;
+
+    const triggerInstantLogout = (reason) => {
+      if (handledForceLogout) return;
+      handledForceLogout = true;
+      queryClient.clear();
+      forceClearAuth();
+      setConnected(false);
+      toast.error(reason || 'Your session was logged out.');
+    };
 
     const onConnect = () => {
       setConnected(true);
@@ -30,16 +40,43 @@ export function SocketProvider({ children }) {
       }
     };
 
-    const onDisconnect = () => {
-      setConnected(false);
+    const onForceLogout = (payload) => {
+      triggerInstantLogout(payload?.reason || 'Your session was logged out.');
     };
 
-    const onForceLogout = (payload) => {
-      queryClient.clear();
-      forceClearAuth();
+    const onDisconnect = async (reason) => {
       setConnected(false);
-      toast.error(payload?.reason || 'Your session was logged out.');
+      // Fallback: if server forcefully closed the socket, verify if session was revoked
+      if (reason === 'io server disconnect' && !handledForceLogout) {
+        try {
+          await authService.refreshToken();
+          if (!handledForceLogout) {
+            s.connect();
+          }
+        } catch (_err) {
+          triggerInstantLogout('Your session was logged out.');
+        }
+      }
     };
+
+    const onConnectError = async (err) => {
+      setConnected(false);
+      const msg = (err?.message || '').toLowerCase();
+      if (msg.includes('revoked') || msg.includes('logged out') || msg.includes('disabled')) {
+        triggerInstantLogout(err.message);
+      } else if (msg.includes('expired') || msg.includes('invalid')) {
+        try {
+          await authService.refreshToken();
+          if (!handledForceLogout) {
+            s.connect();
+          }
+        } catch (_refreshErr) {
+          triggerInstantLogout('Session expired. Please sign in again.');
+        }
+      }
+    };
+
+    s.connect();
 
     const refreshData = () => {
       queryClient.invalidateQueries({ queryKey: ['machines'] });
@@ -74,6 +111,7 @@ export function SocketProvider({ children }) {
 
     s.on('connect', onConnect);
     s.on('disconnect', onDisconnect);
+    s.on('connect_error', onConnectError);
     s.on('auth:force_logout', onForceLogout);
     eventsToWatch.forEach((evt) => s.on(evt, refreshData));
 
@@ -82,6 +120,7 @@ export function SocketProvider({ children }) {
     return () => {
       s.off('connect', onConnect);
       s.off('disconnect', onDisconnect);
+      s.off('connect_error', onConnectError);
       s.off('auth:force_logout', onForceLogout);
       eventsToWatch.forEach((evt) => s.off(evt, refreshData));
       s.disconnect();

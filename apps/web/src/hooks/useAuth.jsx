@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { authService } from '../services/authService';
-import { setAccessToken, getAccessToken } from '../lib/api';
+import { setAccessToken, getAccessToken, setAuthFailureHandler } from '../lib/api';
 import { disconnectSocket } from '../lib/socket';
 
 const AuthContext = createContext(null);
@@ -89,6 +89,11 @@ export function AuthProvider({ children }) {
       setLoading(false);
     }
   }, [scheduleProactiveRefresh]);
+
+  useEffect(() => {
+    setAuthFailureHandler(forceClearAuth);
+    return () => setAuthFailureHandler(null);
+  }, [forceClearAuth]);
 
   useEffect(() => {
     initAuth();
