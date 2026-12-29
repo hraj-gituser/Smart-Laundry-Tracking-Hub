@@ -60,9 +60,15 @@ async function register(req, res, next) {
       throw new ConflictError('A user with this email already exists');
     }
 
-    // Assign default active society if not specified during self-registration
+    // Verify selected hostel if provided, otherwise assign default active hostel
     let resolvedSocietyId = societyId;
-    if (!resolvedSocietyId) {
+    if (resolvedSocietyId) {
+      const selectedSociety = await Society.findOne({ _id: resolvedSocietyId, isActive: true });
+      if (!selectedSociety) {
+        throw new NotFoundError('Selected hostel not found or inactive');
+      }
+      resolvedSocietyId = selectedSociety._id;
+    } else {
       const defaultSociety = await Society.findOne({ isActive: true }).sort({ createdAt: 1 });
       if (defaultSociety) {
         resolvedSocietyId = defaultSociety._id;

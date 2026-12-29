@@ -91,6 +91,10 @@ export function SocketProvider({ children }) {
       queryClient.invalidateQueries({ queryKey: ['admin-maintenance'] });
       queryClient.invalidateQueries({ queryKey: ['admin-users-list'] });
       queryClient.invalidateQueries({ queryKey: ['admin-societies-list'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-societies-select'] });
+      queryClient.invalidateQueries({ queryKey: ['public-societies'] });
+      queryClient.invalidateQueries({ queryKey: ['notifications-unread'] });
+      queryClient.invalidateQueries({ queryKey: ['notifications-list'] });
       queryClient.invalidateQueries({ queryKey: ['operator-machines'] });
       queryClient.invalidateQueries({ queryKey: ['operator-active-bookings'] });
       queryClient.invalidateQueries({ queryKey: ['staff-maintenance-tasks'] });
@@ -107,6 +111,10 @@ export function SocketProvider({ children }) {
       SOCKET_EVENTS.BOOKING_COMPLETED,
       'maintenance:created',
       'maintenance:updated',
+      SOCKET_EVENTS.NOTIFICATION_NEW,
+      SOCKET_EVENTS.NOTIFICATION_READ,
+      'notification:updated',
+      'society:created',
     ];
 
     s.on('connect', onConnect);

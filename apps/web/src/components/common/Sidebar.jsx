@@ -31,7 +31,7 @@ export function Sidebar({ isOpen, onClose }) {
     { label: 'Machine Management', to: '/admin/machines', icon: WashingMachine },
     { label: 'All Bookings', to: '/admin/bookings', icon: CalendarCheck },
     { label: 'Maintenance Hub', to: '/admin/maintenance', icon: Wrench },
-    { label: 'Societies', to: '/admin/societies', icon: Building },
+    ...(role === 'super_admin' ? [{ label: 'Hostels', to: '/admin/societies', icon: Building }] : []),
   ];
 
   const operatorNav = [

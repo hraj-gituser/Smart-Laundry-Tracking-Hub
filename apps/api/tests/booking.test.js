@@ -74,9 +74,9 @@ describe('Booking API', () => {
 
   describe('POST /api/v1/bookings/holds', () => {
     it('should create a booking hold for a future slot', async () => {
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const slotDate = tomorrow.toISOString().split('T')[0];
+      const futureDate = new Date();
+      futureDate.setDate(futureDate.getDate() + 2);
+      const slotDate = futureDate.toISOString().split('T')[0];
 
       const res = await request(app)
         .post('/api/v1/bookings/holds')
@@ -94,9 +94,9 @@ describe('Booking API', () => {
     });
 
     it('should reject double-booking same machine and slot', async () => {
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const slotDate = tomorrow.toISOString().split('T')[0];
+      const futureDate = new Date();
+      futureDate.setDate(futureDate.getDate() + 2);
+      const slotDate = futureDate.toISOString().split('T')[0];
 
       // First booking
       await request(app)
@@ -132,9 +132,9 @@ describe('Booking API', () => {
         isAvailable: true, lastStatusUpdate: new Date(),
       });
 
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const slotDate = tomorrow.toISOString().split('T')[0];
+      const futureDate = new Date();
+      futureDate.setDate(futureDate.getDate() + 2);
+      const slotDate = futureDate.toISOString().split('T')[0];
 
       const res1 = await request(app)
         .post('/api/v1/bookings/holds')
@@ -162,9 +162,9 @@ describe('Booking API', () => {
     });
 
     it('should reject booking during maintenance period', async () => {
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const slotDate = tomorrow.toISOString().split('T')[0];
+      const futureDate = new Date();
+      futureDate.setDate(futureDate.getDate() + 2);
+      const slotDate = futureDate.toISOString().split('T')[0];
       const maintStart = new Date(`${slotDate}T00:00:00+05:30`);
       const maintEnd = new Date(maintStart.getTime() + 24 * 60 * 60 * 1000);
 

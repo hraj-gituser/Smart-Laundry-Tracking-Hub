@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { notificationService } from '../../services/maintenanceService';
 import { StatusIndicator } from '../ui/Controls';
 import { Bell, LogOut, ShieldOff, Menu, WashingMachine } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -13,6 +14,14 @@ export function Header({ onMenuToggle }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [loggingOutAll, setLoggingOutAll] = useState(false);
+
+  const { data: unreadData } = useQuery({
+    queryKey: ['notifications-unread'],
+    queryFn: () => notificationService.getNotifications({ unread: true, limit: 1 }),
+    enabled: Boolean(user),
+    refetchInterval: 15000,
+  });
+  const unreadCount = unreadData?.meta?.unreadCount ?? 0;
 
   const handleLogout = async () => {
     try {
@@ -59,9 +68,16 @@ export function Header({ onMenuToggle }) {
 
         <button
           onClick={() => navigate('/notifications')}
+          aria-label="Notifications"
           className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg relative"
         >
           <Bell className="w-5 h-5" />
+          {unreadCount > 0 && (
+            <span
+              data-testid="unread-notifications-dot"
+              className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white"
+            />
+          )}
         </button>
 
         <div className="flex items-center gap-2 sm:gap-3 pl-2 border-l border-slate-200">

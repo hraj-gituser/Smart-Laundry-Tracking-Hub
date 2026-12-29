@@ -61,8 +61,14 @@ export function AppRoutes() {
           <Route path="/admin/bookings" element={<AdminBookingsPage />} />
           <Route path="/admin/maintenance" element={<AdminMaintenancePage />} />
           <Route path="/admin/users" element={<AdminUsersPage />} />
-          <Route path="/admin/societies" element={<AdminSocietiesPage />} />
           <Route path="/admin/analytics" element={<AdminDashboardPage />} />
+        </Route>
+      </Route>
+
+      {/* Super Admin Only Routes */}
+      <Route element={<ProtectedRoute allowedRoles={['super_admin']} />}>
+        <Route element={<DashboardLayout />}>
+          <Route path="/admin/societies" element={<AdminSocietiesPage />} />
         </Route>
       </Route>
 

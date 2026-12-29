@@ -9,10 +9,12 @@ const MachineHistory = require('./machineHistory.model');
 const Maintenance = require('../maintenance/maintenance.model');
 const Booking = require('../bookings/booking.model');
 const Society = require('../societies/society.model');
+const User = require('../users/user.model');
 const machineService = require('./machine.service');
 const bookingService = require('../bookings/booking.service');
+const notificationService = require('../notifications/notification.service');
 const { getIO } = require('../../sockets');
-const { successResponse, MACHINE_STATUS, BOOKING_STATUS, SOCKET_EVENTS } = require('@smart-laundry/shared');
+const { successResponse, MACHINE_STATUS, BOOKING_STATUS, SOCKET_EVENTS, NOTIFICATION_TYPE } = require('@smart-laundry/shared');
 const { parsePagination, paginationMeta, parseSort } = require('../../utils/helpers');
 
 async function listMachines(req, res, next) {
@@ -292,42 +294,73 @@ async function reportFault(req, res, next) {
       return res.status(403).json({ success: false, message: 'Access denied for this machine' });
     }
 
-    const now = new Date();
-    const ticket = await Maintenance.create({
-      machineId: machine._id,
-      societyId: machine.societyId,
-      title: req.body.title || 'Fault Report',
-      description: req.body.description,
-      priority: req.body.priority || 'medium',
-      status: 'IN_PROGRESS',
-      reportedBy: req.user.id,
-      scheduledStart: now,
-      scheduledEnd: new Date(now.getTime() + 4 * 60 * 60 * 1000), // Default 4 hours
+    const [society, reporter, superAdmins, hostelAdmins] = await Promise.all([
+      Society.findById(machine.societyId).select('name'),
+      User.findById(req.user.id).select('firstName lastName email'),
+      User.find({ role: 'super_admin', isActive: true }).select('_id'),
+      User.find({ role: 'admin', societyId: machine.societyId, isActive: true }).select('_id'),
+    ]);
+
+    const recipientMap = new Map();
+    [...superAdmins, ...hostelAdmins].forEach((u) => {
+      recipientMap.set(u._id.toString(), u._id);
     });
 
-    if (![MACHINE_STATUS.MAINTENANCE, MACHINE_STATUS.OUT_OF_SERVICE, MACHINE_STATUS.IN_USE].includes(machine.status)) {
-      try {
-        await machineService.updateMachineStatus(
-          machine._id,
-          MACHINE_STATUS.MAINTENANCE,
-          req.user.id,
-          `Fault reported: ${ticket.title}`
-        );
-      } catch (_e) { /* keep fault ticket even if status transition skipped */ }
-    }
+    const complaintId = new mongoose.Types.ObjectId().toString();
+    const title = req.body.title || 'Fault Report';
+    const description = req.body.description;
+    const priority = req.body.priority || 'medium';
+    const societyName = society?.name || 'Hostel';
+    const reporterName = reporter
+      ? `${reporter.firstName} ${reporter.lastName}`.trim()
+      : 'Resident';
 
-    try {
-      const io = getIO();
-      if (io) {
-        io.to(`society:${machine.societyId}`).emit('maintenance:updated', {
-          ticketId: ticket._id,
+    const notificationData = {
+      complaintId,
+      machineId: machine._id,
+      machineIdentifier: machine.machineId,
+      machineName: machine.name,
+      facilityName: machine.facilityName,
+      societyId: machine.societyId,
+      societyName,
+      title,
+      description,
+      priority,
+      reportedBy: req.user.id,
+      reporterName,
+      reporterEmail: reporter?.email || req.user.email,
+      status: 'OPEN',
+    };
+
+    const recipientIds = Array.from(recipientMap.values());
+    await Promise.all(
+      recipientIds.map((recipientId) =>
+        notificationService.createNotification(
+          recipientId,
+          machine.societyId,
+          NOTIFICATION_TYPE.FAULT_REPORTED,
+          `Fault Reported: ${machine.name} (${machine.machineId})`,
+          `${title} — ${description}`,
+          notificationData
+        )
+      )
+    );
+
+    res.status(201).json(
+      successResponse(
+        {
+          complaintId,
           machineId: machine._id,
-          status: ticket.status,
-        });
-      }
-    } catch (_e) { /* ignore */ }
-
-    res.status(201).json(successResponse(ticket, 'Fault reported'));
+          societyId: machine.societyId,
+          title,
+          description,
+          priority,
+          status: 'OPEN',
+          notifiedCount: recipientIds.length,
+        },
+        'Fault reported to hostel admin and super admin'
+      )
+    );
   } catch (error) {
     next(error);
   }

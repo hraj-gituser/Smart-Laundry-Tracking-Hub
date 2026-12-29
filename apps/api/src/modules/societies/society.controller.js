@@ -1,6 +1,7 @@
 'use strict';
 
 const Society = require('./society.model');
+const { getIO } = require('../../sockets');
 const { ROLES, successResponse, errorResponse } = require('@smart-laundry/shared');
 const logger = require('../../utils/logger');
 const { AppError, NotFoundError, ConflictError, ValidationError } = require('../../utils/errors');
@@ -37,6 +38,13 @@ const createSociety = async (req, res, next) => {
     await society.save();
 
     logger.info(`Society created: ${society.name} by user ${req.user._id}`);
+
+    try {
+      const io = getIO();
+      if (io) {
+        io.emit('society:created', { _id: society._id, name: society.name });
+      }
+    } catch (_e) { /* ignore */ }
 
     return res.status(201).json(
       successResponse(society, 'Society created successfully')
@@ -231,9 +239,24 @@ const deleteSociety = async (req, res, next) => {
   }
 };
 
+const listPublicSocieties = async (_req, res, next) => {
+  try {
+    const societies = await Society.find({ isActive: true })
+      .select('_id name city state')
+      .sort({ createdAt: 1 });
+
+    return res.status(200).json(
+      successResponse(societies, 'Active hostels retrieved')
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   createSociety,
   getSocieties,
+  listPublicSocieties,
   getSocietyById,
   updateSociety,
   deleteSociety,

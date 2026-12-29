@@ -12,6 +12,7 @@ const {
 const {
   createSociety,
   getSocieties,
+  listPublicSocieties,
   getSocietyById,
   updateSociety,
   deleteSociety,
@@ -43,6 +44,8 @@ router.get(
   validate(getSocietiesSchema),
   getSocieties
 );
+
+router.get('/public', listPublicSocieties);
 
 /**
  * @route   GET /api/societies/:id

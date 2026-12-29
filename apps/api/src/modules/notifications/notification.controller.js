@@ -5,6 +5,8 @@
 const Notification = require('./notification.model');
 const { successResponse } = require('@smart-laundry/shared');
 const { parsePagination, paginationMeta } = require('../../utils/helpers');
+const { ForbiddenError, NotFoundError } = require('../../utils/errors');
+const { getIO } = require('../../sockets');
 
 async function getNotifications(req, res, next) {
   try {
@@ -57,4 +59,59 @@ async function markAllAsRead(req, res, next) {
   }
 }
 
-module.exports = { getNotifications, markAsRead, markAllAsRead };
+async function resolveComplaint(req, res, next) {
+  try {
+    const notification = await Notification.findById(req.params.id);
+    if (!notification) {
+      throw new NotFoundError('Notification not found');
+    }
+
+    if (req.user.role === 'admin') {
+      if (
+        !notification.societyId ||
+        !req.user.societyId ||
+        notification.societyId.toString() !== req.user.societyId.toString()
+      ) {
+        throw new ForbiddenError('Access denied for this hostel complaint');
+      }
+    }
+
+    const now = new Date();
+    const complaintId = notification.data?.complaintId;
+    const matchFilter = complaintId ? { 'data.complaintId': complaintId } : { _id: notification._id };
+
+    const affected = await Notification.find(matchFilter).select('userId');
+    await Notification.updateMany(matchFilter, {
+      $set: {
+        isRead: true,
+        readAt: now,
+        'data.status': 'SOLVED',
+        'data.solvedBy': req.user.id,
+        'data.solvedByRole': req.user.role,
+        'data.solvedAt': now,
+      },
+    });
+
+    const updated = await Notification.findById(notification._id);
+
+    try {
+      const io = getIO();
+      if (io) {
+        const userIds = Array.from(new Set(affected.map((n) => n.userId.toString())));
+        userIds.forEach((uid) => {
+          io.to(`user:${uid}`).emit('notification:updated', {
+            complaintId,
+            notificationId: notification._id,
+            status: 'SOLVED',
+          });
+        });
+      }
+    } catch (_e) { /* ignore socket errors */ }
+
+    res.json(successResponse(updated, 'Complaint marked as solved'));
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = { getNotifications, markAsRead, markAllAsRead, resolveComplaint };

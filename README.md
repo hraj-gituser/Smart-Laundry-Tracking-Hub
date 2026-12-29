@@ -171,6 +171,22 @@ npm run test:web
 
 ---
 
+## 🔑 Development Accounts (Seeded Demo Credentials)
+
+After running `npm run seed`, you can sign in with any of the following sample accounts (also displayed at the bottom of the Login and Register pages):
+
+| Role | Hostel | Email | Password |
+| :--- | :--- | :--- | :--- |
+| **Super Admin** | All Hostels | `super@smartlaundry.com` | `SuperAdmin123!` |
+| **Admin A** | Satish Dhawan Hostel | `admin.a@smartlaundry.com` | `AdminPass123!` |
+| **Admin B** | Ramanjuan Hostel | `admin.b@smartlaundry.com` | `AdminPass123!` |
+| **Resident A** | Satish Dhawan Hostel | `resident1@smartlaundry.com` | `ResidentPass123!` |
+| **Resident B** | Ramanjuan Hostel | `resident6@smartlaundry.com` | `ResidentPass123!` |
+
+> **RBAC & Hostel Flow:** Only **Super Admin** can access the **Hostels** navigation section and create new hostels. New residents on the **Get Started (Register)** page must select an existing registered hostel from the database-backed dropdown. Resident fault complaints are routed to the **Notifications** bell (with an unread blue indicator) for both Super Admin and the respective Hostel Admin until either marks the complaint solved.
+
+---
+
 ## 🏛️ Database Design
 
 ### Collections

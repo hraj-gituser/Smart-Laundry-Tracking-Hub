@@ -37,6 +37,11 @@ export const notificationService = {
     const res = await api.patch('/notifications/read-all');
     return res.data;
   },
+
+  async resolveComplaint(id) {
+    const res = await api.patch(`/notifications/${id}/resolve`);
+    return res.data;
+  },
 };
 
 export const analyticsService = {
@@ -62,6 +67,11 @@ export const analyticsService = {
 };
 
 export const societyService = {
+  async getPublicSocieties() {
+    const res = await api.get('/societies/public');
+    return res.data;
+  },
+
   async getSocieties(params = {}) {
     const res = await api.get('/societies', { params });
     return res;
