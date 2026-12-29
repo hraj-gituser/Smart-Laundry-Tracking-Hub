@@ -36,12 +36,10 @@ describe('Machine API', () => {
     });
     societyId = society._id;
 
-    const hash = await bcrypt.hash('TestPass123!', 12);
-    
-    // Admin user
+    // Admin user (User pre-save hook hashes plaintext password)
     await User.create({
       email: 'admin@test.com',
-      password: hash,
+      password: 'TestPass123!',
       firstName: 'Admin',
       lastName: 'User',
       role: 'admin',
@@ -52,7 +50,7 @@ describe('Machine API', () => {
     // Resident user
     await User.create({
       email: 'resident@test.com',
-      password: hash,
+      password: 'TestPass123!',
       firstName: 'Resident',
       lastName: 'User',
       role: 'resident',

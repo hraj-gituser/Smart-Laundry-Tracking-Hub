@@ -53,11 +53,10 @@ describe('Booking API', () => {
     });
     machineId = machine._id;
 
-    // Create and login user
-    const hash = await bcrypt.hash('TestPass123!', 12);
+    // Create and login user (User pre-save hook hashes plaintext password)
     const user = await User.create({
       email: 'booker@example.com',
-      password: hash,
+      password: 'TestPass123!',
       firstName: 'Booker',
       lastName: 'Test',
       role: 'resident',
@@ -106,9 +105,8 @@ describe('Booking API', () => {
         .send({ machineId: machineId.toString(), slotDate, slotIndex: 2 });
 
       // Create second user
-      const hash = await bcrypt.hash('TestPass123!', 12);
       await User.create({
-        email: 'booker2@example.com', password: hash,
+        email: 'booker2@example.com', password: 'TestPass123!',
         firstName: 'Booker2', lastName: 'Test', role: 'resident',
         societyId, isActive: true,
       });
@@ -146,9 +144,8 @@ describe('Booking API', () => {
       expect(res1.status).toBe(201);
 
       // Create second user for second machine
-      const hash = await bcrypt.hash('TestPass123!', 12);
       await User.create({
-        email: 'booker3@example.com', password: hash,
+        email: 'booker3@example.com', password: 'TestPass123!',
         firstName: 'B3', lastName: 'T', role: 'resident',
         societyId, isActive: true,
       });
@@ -167,17 +164,19 @@ describe('Booking API', () => {
     it('should reject booking during maintenance period', async () => {
       const tomorrow = new Date();
       tomorrow.setDate(tomorrow.getDate() + 1);
+      const slotDate = tomorrow.toISOString().split('T')[0];
+      const maintStart = new Date(`${slotDate}T00:00:00+05:30`);
+      const maintEnd = new Date(maintStart.getTime() + 24 * 60 * 60 * 1000);
 
       await Maintenance.create({
         machineId, societyId,
         title: 'Test Maintenance', description: 'Testing maintenance block',
         priority: 'high', status: 'SCHEDULED',
-        scheduledStart: new Date(tomorrow.getTime()),
-        scheduledEnd: new Date(tomorrow.getTime() + 24 * 60 * 60 * 1000),
+        scheduledStart: maintStart,
+        scheduledEnd: maintEnd,
         reportedBy: userId,
       });
 
-      const slotDate = tomorrow.toISOString().split('T')[0];
       const res = await request(app)
         .post('/api/v1/bookings/holds')
         .set('Authorization', `Bearer ${token}`)

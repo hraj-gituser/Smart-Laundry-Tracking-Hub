@@ -14,10 +14,10 @@ A production-oriented MERN stack laundry management platform for residential soc
 
 ## 🚀 Features
 
-- **User Authentication & RBAC** — JWT access tokens (15m, stored in memory) + rotating refresh tokens (`HttpOnly` cookies) across 5 roles: `resident`, `operator`, `maintenance`, `admin`, and `super_admin`
-- **24/7 Smart Pre-Booking System** — 36 × 40-minute slots per day, 5-minute temporary holds before confirmation, idempotency keys, and database-enforced double-booking prevention
+- **User Authentication, Sessions & RBAC** — `jti`-tracked 15-min in-memory JWT access tokens (with proactive background renewal) + 7-day rotating `HttpOnly` refresh cookies, **Logout All Devices**, Redis `jti`/session blocklist with automatic TTL, and 5-role RBAC (`resident`, `operator`, `maintenance`, `admin`, `super_admin`)
+- **24/7 Smart Pre-Booking System** — 36 × 40-minute daily slots standardized to IST (`Asia/Kolkata`), 5-minute temporary holds before confirmation, idempotency keys, and database-enforced double-booking prevention
 - **Automatic Lifecycle Tracking** — Server-authoritative 40-minute cycle countdowns with automatic transitions (`CONFIRMED` → `IN_PROGRESS` → `COMPLETED`) and auto-completion of scheduled maintenance windows
-- **Real-time Updates** — Authenticated Socket.IO rooms per society/user for live machine statuses, holds, bookings, and notifications
+- **Real-time Updates & Instant Session Revocation** — Authenticated Socket.IO rooms per society/user for live machine statuses, bookings, notifications, and instant `auth:force_logout` disconnection across devices on logout/revocation
 - **Offline-First PWA** — Installable Vite PWA with Workbox caching, Dexie.js IndexedDB persistence, offline drafts, and sync-on-reconnect
 - **Analytics & Operations** — Society-scoped machine utilization, booking trends, peak hours, maintenance scheduling, fault reporting, and audit trails
 - **Multi-Tenant Isolation** — Societies/hostels isolated by `societyId` on backend queries and socket rooms
@@ -135,10 +135,10 @@ npm run dev:worker   # BullMQ background job worker
 ## 🧪 Running Tests
 
 ```bash
-# Run all tests (API + Web)
+# Run all tests (25 API + 2 Web Vitest suites)
 npm test
 
-# Run backend tests only
+# Run backend tests only (MongoMemoryServer + ioredis-mock)
 npm run test:api
 
 # Run frontend tests only
@@ -174,7 +174,8 @@ npm run test:web
 ## 🏛️ Database Design
 
 ### Collections
-- **users** — User accounts, roles, hashed passwords, and `societyId` references
+- **users** — User accounts, roles, `bcrypt`-hashed passwords, `tokensRevokedBefore`, and `societyId` references
+- **sessions** — Multi-device session records storing SHA-256 (`crypto`) refresh token hashes with TTL auto-expiry (`expiresAt`)
 - **societies** — Hostels / residential society complexes
 - **machines** — Washing machines & dryers with real-time cycle timestamps and status
 - **bookings** — Reservations with partial unique slot constraints
@@ -197,13 +198,12 @@ The booking engine combines multiple safeguards to prevent double-booking:
 
 ## 🔒 Security Features
 
-- Short-lived JWT access tokens (15m default) kept in JS memory + rotating refresh tokens in `HttpOnly` cookies (`SameSite=None; Secure` in cross-origin production; `SameSite=Lax` in local development)
-- Password hashing with `bcryptjs` (12 salt rounds default)
-- Request schema validation with Zod across API routes
-- Normalized CORS allowlist (`CORS_ORIGIN`) and `trust proxy` configuration behind reverse proxies
-- `helmet` security headers and `10mb` JSON/URL-encoded request size limits
-- Server-enforced RBAC and `societyId` tenant isolation on endpoints and Socket.IO rooms
-- Audit logging for sensitive administrative actions
+- **Stateless + Revocable JWT Auth:** Short-lived in-memory JWT access tokens (`15m`, `jti` + `sessionId` tracked, proactively renewed while online) paired with `7d` rotating `HttpOnly` refresh cookies (`SameSite=None; Secure` in cross-origin production; `SameSite=Lax` locally) and reuse detection
+- **Redis `jti`/Session Blocklist:** Revoked access token IDs (`bl:jti:*`), sessions (`bl:sess:*`), and user-wide revocation markers (`bl:user:revoked_before:*`) stored in Redis with automatic TTL matching each token's remaining natural lifetime (with local TTL + MongoDB `Session` fallback when Redis is disconnected)
+- **Multi-Device Termination:** `POST /api/v1/auth/logout` and **Logout All Devices** (`POST /api/v1/auth/logout-all`) revoke sessions, clear cookies, and immediately disconnect active Socket.IO connections (`auth:force_logout`) across devices
+- **XSS & CSRF Defense:** Zero token storage in `localStorage`/`IndexedDB`, `Authorization: Bearer` headers on protected endpoints, strict normalized CORS (`CORS_ORIGIN`), and `verifyCsrf` (`Origin`/`Referer`, `Sec-Fetch-Site`, and `X-Requested-With` header verification) on cookie-authenticated refresh/logout routes
+- **Password & Token Cryptography:** Salted `bcryptjs` password hashing and `crypto` SHA-256 token hashing for refresh tokens and password-reset tokens
+- **API Hardening & Isolation:** Zod schema validation, `helmet` security headers, `trust proxy`, `10mb` request size limits, server-enforced RBAC, `societyId` tenant isolation, and administrative audit logging
 
 ---
 

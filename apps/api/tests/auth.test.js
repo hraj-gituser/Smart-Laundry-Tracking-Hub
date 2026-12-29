@@ -76,10 +76,9 @@ describe('Auth API', () => {
 
   describe('POST /api/v1/auth/login', () => {
     beforeEach(async () => {
-      const hash = await bcrypt.hash('TestPass123!', 12);
       await User.create({
         email: 'login@example.com',
-        password: hash,
+        password: 'TestPass123!',
         firstName: 'Login',
         lastName: 'Test',
         role: 'resident',
@@ -141,7 +140,7 @@ describe('Auth API', () => {
         .set('Authorization', `Bearer ${token}`);
 
       expect(res.status).toBe(200);
-      expect(res.body.data.email).toBe('me@example.com');
+      expect(res.body.data.user.email).toBe('me@example.com');
     });
 
     it('should reject request without token', async () => {

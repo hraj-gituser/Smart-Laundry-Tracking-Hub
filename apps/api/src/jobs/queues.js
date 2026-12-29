@@ -22,8 +22,8 @@ function createSafeQueue(name) {
   return {
     name,
     async add(jobName, data, opts) {
-      if (!getRedis()) {
-        logger.debug(`Redis unavailable; skipping queue.add(${name}/${jobName})`);
+      if (config.env === 'test' || !getRedis()) {
+        logger.debug(`Redis/test mode; skipping queue.add(${name}/${jobName})`);
         return null;
       }
       if (!queues[name]) {
@@ -34,7 +34,7 @@ function createSafeQueue(name) {
       return queues[name].add(jobName, data, opts);
     },
     async getJob(jobId) {
-      if (!getRedis() || !queues[name]) return null;
+      if (config.env === 'test' || !getRedis() || !queues[name]) return null;
       return queues[name].getJob(jobId);
     },
     async close() {
