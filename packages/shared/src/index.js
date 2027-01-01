@@ -126,6 +126,7 @@ const SOCKET_EVENTS = {
   // Maintenance events
   MAINTENANCE_CREATED: 'maintenance:created',
   MAINTENANCE_UPDATED: 'maintenance:updated',
+  MACHINE_FAULT_ALERT: 'machine:fault_alert',
 
   // Notification events
   NOTIFICATION_NEW: 'notification:new',

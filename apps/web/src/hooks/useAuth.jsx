@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { authService } from '../services/authService';
 import { setAccessToken, getAccessToken, setAuthFailureHandler } from '../lib/api';
+import { saveUserSession, getUserSession, clearUserSession } from '../lib/db';
 import { disconnectSocket } from '../lib/socket';
 
 const AuthContext = createContext(null);
@@ -41,6 +42,7 @@ export function AuthProvider({ children }) {
     clearRefreshTimer();
     setAccessToken(null);
     disconnectSocket();
+    clearUserSession().catch(() => {});
     setUser(null);
   }, [clearRefreshTimer]);
 
@@ -71,19 +73,40 @@ export function AuthProvider({ children }) {
   );
 
   const initAuth = useCallback(async () => {
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      const cachedUser = await getUserSession();
+      if (cachedUser) {
+        setUser(cachedUser);
+        setLoading(false);
+        return;
+      }
+    }
+
     try {
       const refreshed = await authService.refreshToken();
       if (refreshed?.user) {
         setUser(refreshed.user);
+        saveUserSession(refreshed.user).catch(() => {});
       } else {
         const me = await authService.getMe();
         setUser(me);
+        saveUserSession(me).catch(() => {});
       }
       if (refreshed?.accessToken) {
         scheduleProactiveRefresh(refreshed.accessToken);
       }
-    } catch (_err) {
+    } catch (err) {
+      const isNetworkFailure = !err?.response || (typeof navigator !== 'undefined' && navigator.onLine === false);
+      if (isNetworkFailure) {
+        const cachedUser = await getUserSession();
+        if (cachedUser) {
+          setUser(cachedUser);
+          return;
+        }
+      }
       setAccessToken(null);
+      clearUserSession().catch(() => {});
       setUser(null);
     } finally {
       setLoading(false);
@@ -120,9 +143,11 @@ export function AuthProvider({ children }) {
     };
 
     window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('online', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     return () => {
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('online', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, [user, scheduleProactiveRefresh, forceClearAuth]);
@@ -130,6 +155,7 @@ export function AuthProvider({ children }) {
   const login = async (credentials) => {
     const data = await authService.login(credentials);
     setUser(data.user);
+    saveUserSession(data.user).catch(() => {});
     if (data?.accessToken) {
       scheduleProactiveRefresh(data.accessToken);
     }
@@ -139,6 +165,7 @@ export function AuthProvider({ children }) {
   const register = async (userData) => {
     const data = await authService.register(userData);
     setUser(data.user);
+    saveUserSession(data.user).catch(() => {});
     if (data?.accessToken) {
       scheduleProactiveRefresh(data.accessToken);
     }
@@ -148,12 +175,14 @@ export function AuthProvider({ children }) {
   const logout = async () => {
     clearRefreshTimer();
     await authService.logout();
+    clearUserSession().catch(() => {});
     setUser(null);
   };
 
   const logoutAll = async () => {
     clearRefreshTimer();
     await authService.logoutAll();
+    clearUserSession().catch(() => {});
     setUser(null);
   };
 

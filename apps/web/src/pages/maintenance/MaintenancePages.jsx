@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Spinner, EmptyState } from '../../components/ui/Feedback';
 import { formatDate, getStatusBadgeVariant } from '../../lib/utils';
+import { UsageAnalyticsSection } from '../../components/common/UsageAnalyticsSection';
 import { Wrench, CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -96,6 +97,8 @@ export function MaintenanceStaffPage() {
           ))}
         </div>
       )}
+
+      <UsageAnalyticsSection />
     </div>
   );
 }

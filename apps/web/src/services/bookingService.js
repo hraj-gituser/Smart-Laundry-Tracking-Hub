@@ -2,12 +2,22 @@ import api from '../lib/api';
 
 export const bookingService = {
   async createHold(data) {
-    const res = await api.post('/bookings/holds', data);
+    const config = data?.idempotencyKey
+      ? { headers: { 'X-Idempotency-Key': data.idempotencyKey } }
+      : undefined;
+    const res = await api.post('/bookings/holds', data, config);
     return res.data;
   },
 
-  async confirmBooking(bookingId) {
-    const res = await api.post(`/bookings/${bookingId}/confirm`);
+  async confirmBooking(bookingId, idempotencyKey = null) {
+    const config = idempotencyKey
+      ? { headers: { 'X-Idempotency-Key': idempotencyKey } }
+      : undefined;
+    const res = await api.post(
+      `/bookings/${bookingId}/confirm`,
+      idempotencyKey ? { idempotencyKey } : {},
+      config
+    );
     return res.data;
   },
 
@@ -24,6 +34,11 @@ export const bookingService = {
   async getMyBookings(params = {}) {
     const res = await api.get('/bookings/my', { params });
     return res;
+  },
+
+  async getMyActiveHold() {
+    const res = await api.get('/bookings/my-active-hold');
+    return res.data;
   },
 
   async getBooking(id) {

@@ -13,6 +13,7 @@ const Session = require('../modules/auth/session.model');
 const tokenBlocklist = require('../modules/auth/tokenBlocklist.service');
 
 let io = null;
+let expirySweepInterval = null;
 
 function initializeSocket(httpServer) {
   io = new Server(httpServer, {
@@ -20,6 +21,10 @@ function initializeSocket(httpServer) {
       origin: config.cors.origin,
       methods: ['GET', 'POST'],
       credentials: true,
+    },
+    connectionStateRecovery: {
+      maxDisconnectionDuration: 2 * 60 * 1000,
+      skipMiddlewares: true,
     },
     pingTimeout: 60000,
     pingInterval: 25000,
@@ -61,10 +66,15 @@ function initializeSocket(httpServer) {
         }
       }
 
+      const role = decoded.role || user.role;
       socket.user = decoded;
       socket.userId = userId.toString();
       socket.sessionId = decoded.sessionId || null;
       socket.jti = decoded.jti || null;
+      socket.data.userId = userId.toString();
+      socket.data.societyId = decoded.societyId || (user.societyId ? user.societyId.toString() : null);
+      socket.data.role = role;
+      socket.data.tokenExp = decoded.exp || null;
       next();
     } catch (_err) {
       next(new Error('Invalid or expired token'));
@@ -72,19 +82,41 @@ function initializeSocket(httpServer) {
   });
 
   io.on('connection', (socket) => {
-    const userId = socket.userId || socket.user.id || socket.user.sub;
-    const societyId = socket.user.societyId;
+    const userId = socket.data.userId || socket.userId || socket.user?.id || socket.user?.sub;
+    const societyId = socket.data.societyId || socket.user?.societyId;
+    const role = socket.data.role || socket.user?.role;
 
     logger.info(`Socket connected: user=${userId} socket=${socket.id}`);
 
     // Join personal room
     socket.join(`user:${userId}`);
 
+    // Server-enforced Super Admin room (strictly isolated from other roles)
+    if (role === 'super_admin') {
+      socket.join('role:super_admin');
+    }
+
     // Join society room if user belongs to one
     if (societyId) {
       socket.join(`society:${societyId}`);
       logger.debug(`User ${userId} joined society room: ${societyId}`);
     }
+
+    // Mid-session JWT renewal without dropping long-lived sockets
+    socket.on('auth:refresh', async (payload) => {
+      try {
+        const nextToken = payload?.token;
+        if (!nextToken) return;
+        const refreshed = jwt.verify(nextToken, config.jwt.accessSecret);
+        const refreshedUid = (refreshed.sub || refreshed.id || refreshed.userId || '').toString();
+        if (refreshedUid !== socket.data.userId) return;
+        socket.data.tokenExp = refreshed.exp || null;
+        socket.jti = refreshed.jti || socket.jti;
+      } catch (_err) {
+        socket.emit('auth:force_logout', { reason: 'Session expired. Please sign in again.' });
+        socket.disconnect(true);
+      }
+    });
 
     // Handle explicit society join request
     socket.on(SOCKET_EVENTS.JOIN_SOCIETY, (data) => {
@@ -123,6 +155,20 @@ function initializeSocket(httpServer) {
     // Send initial server time
     socket.emit(SOCKET_EVENTS.SERVER_TIME, { serverTime: new Date().toISOString() });
   });
+
+  if (expirySweepInterval) clearInterval(expirySweepInterval);
+  expirySweepInterval = setInterval(async () => {
+    if (!io) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const sockets = await io.fetchSockets().catch(() => []);
+    for (const sock of sockets) {
+      if (sock.data?.tokenExp && nowSec >= sock.data.tokenExp + 30) {
+        sock.emit('auth:force_logout', { reason: 'Access token expired without refresh' });
+        sock.disconnect(true);
+      }
+    }
+  }, 60000);
+  expirySweepInterval.unref();
 
   logger.info('Socket.IO initialized');
   return io;

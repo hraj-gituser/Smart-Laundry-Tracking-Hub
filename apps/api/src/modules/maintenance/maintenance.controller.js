@@ -7,6 +7,8 @@ const Machine = require('../machines/machine.model');
 const Booking = require('../bookings/booking.model');
 const machineService = require('../machines/machine.service');
 const bookingService = require('../bookings/booking.service');
+const { faultEvaluationQueue } = require('../../jobs/queues');
+const { faultEvaluationProcessor } = require('../../jobs/processors');
 const { getIO } = require('../../sockets');
 const { successResponse, MACHINE_STATUS, BOOKING_STATUS } = require('@smart-laundry/shared');
 const { parsePagination, paginationMeta } = require('../../utils/helpers');
@@ -144,6 +146,19 @@ async function createMaintenance(req, res, next) {
       machineId: ticket.machineId,
       status: ticket.status,
     });
+
+    // Enqueue BullMQ async fault-threshold evaluation (fallback in-process when Redis/worker unavailable)
+    faultEvaluationQueue
+      .add('evaluate-faults', { societyId: ticket.societyId.toString(), machineId: ticket.machineId.toString() })
+      .then((queued) => {
+        if (!queued) {
+          return faultEvaluationProcessor({
+            data: { societyId: ticket.societyId.toString(), machineId: ticket.machineId.toString() },
+          });
+        }
+        return null;
+      })
+      .catch((err) => logger.debug(`Fault evaluation enqueue skipped: ${err.message}`));
 
     const response = ticket.toObject();
     if (data.bookingConflicts) {

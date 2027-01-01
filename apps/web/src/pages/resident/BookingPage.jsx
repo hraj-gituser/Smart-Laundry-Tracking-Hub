@@ -1,63 +1,204 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { machineService } from '../../services/machineService';
 import { bookingService } from '../../services/bookingService';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
-import { queueOfflineAction } from '../../lib/db';
+import { useAuth } from '../../hooks/useAuth';
+import {
+  queueOfflineAction,
+  saveActiveHold,
+  getActiveHold,
+  clearActiveHold,
+  removeOfflineActionsForHold,
+  getPendingOfflineActions,
+  cacheMachines,
+  getCachedMachines,
+  registerBackgroundSync,
+  db,
+} from '../../lib/db';
 import { Card, CardHeader, CardTitle, CardBody } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
+import { Badge } from '../../components/ui/Badge';
 import { TimeSlotPicker } from '../../components/common/ControlsGroup';
 import { Spinner } from '../../components/ui/Feedback';
 import { useCountdown } from '../../hooks/useCountdown';
-import { format, addDays } from 'date-fns';
+import { addDays } from 'date-fns';
 import { formatDate, formatSlotTimeRange } from '../../lib/utils';
-import { Calendar, CheckCircle2, Clock, ShieldAlert, WashingMachine } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, ShieldAlert, WashingMachine, WifiOff } from 'lucide-react';
 import toast from 'react-hot-toast';
- 
+
+function generateIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function saveCachedSlots(machineId, date, slots) {
+  if (!db || !machineId || !date || !Array.isArray(slots)) return;
+  await db.syncMeta.put({ key: `slots:${machineId}:${date}`, value: slots }).catch(() => {});
+}
+
+async function getCachedSlots(machineId, date) {
+  if (!db || !machineId || !date) return null;
+  const row = await db.syncMeta.get(`slots:${machineId}:${date}`).catch(() => null);
+  return row?.value || null;
+}
+
 export function BookingPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const isOnline = useOnlineStatus();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
 
+  const userId = user?._id || user?.id || null;
   const preselectedMachineId = searchParams.get('machineId') || '';
   const [selectedMachineId, setSelectedMachineId] = useState(preselectedMachineId);
   const [selectedDate, setSelectedDate] = useState(() => formatDate(new Date(), 'yyyy-MM-dd'));
   const [selectedSlot, setSelectedSlot] = useState(null);
 
-  // Hold State
+  // Hold State (persisted across refreshes, offline reloads & closed tabs)
   const [holdBooking, setHoldBooking] = useState(null);
+  const [offlinePendingHold, setOfflinePendingHold] = useState(null);
   const [holding, setHolding] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [offlineMachines, setOfflineMachines] = useState([]);
+  const [offlineSlots, setOfflineSlots] = useState([]);
 
   const { formatted: holdTimer, isExpired: holdExpired } = useCountdown(
     holdBooking?.holdExpiresAt
   );
 
-  // Auto-expire locally if timer reaches 0
+  // Initial mount & refresh recovery:
+  // 1) Immediately hydrate persisted optimistic/server hold from IndexedDB (works offline & across closed tabs)
+  // 2) Query GET /api/v1/bookings/my-active-hold when online so refreshing /book sticks to the active hold card
   useEffect(() => {
-    if (holdExpired) {
+    let active = true;
+    if (!userId) return undefined;
+
+    const hydrateHold = async () => {
+      const [localHold, pendingActions] = await Promise.all([
+        getActiveHold(userId),
+        getPendingOfflineActions(userId),
+      ]);
+      const pendingHoldItem = pendingActions.find((a) => a.action === 'CREATE_HOLD');
+      const hasQueuedConfirm = pendingActions.some((a) => a.action === 'CONFIRM_BOOKING');
+
+      if (!active) return;
+
+      if (pendingHoldItem && !hasQueuedConfirm && localHold) {
+        setOfflinePendingHold(pendingHoldItem);
+        setHoldBooking(localHold);
+      } else if (localHold && !hasQueuedConfirm) {
+        setHoldBooking(localHold);
+      }
+
+      if (isOnline) {
+        try {
+          const serverHold = await bookingService.getMyActiveHold();
+          if (!active) return;
+          if (serverHold && serverHold._id) {
+            queryClient.setQueryData(['my-active-hold', userId], serverHold);
+            setHoldBooking(serverHold);
+            setOfflinePendingHold(null);
+            await saveActiveHold(userId, { ...serverHold, isOfflineOptimistic: false });
+          } else if (!pendingHoldItem) {
+            queryClient.setQueryData(['my-active-hold', userId], null);
+            await clearActiveHold(userId);
+            setHoldBooking(null);
+          }
+        } catch (_err) {
+          // Preserve local IndexedDB hold if network hiccup occurred
+        }
+      }
+    };
+
+    hydrateHold();
+
+    const onOfflineSynced = () => {
+      hydrateHold();
+    };
+    window.addEventListener('offline-sync-completed', onOfflineSynced);
+    return () => {
+      active = false;
+      window.removeEventListener('offline-sync-completed', onOfflineSynced);
+    };
+  }, [userId, isOnline]);
+
+  // Keep server hold synced in background when online
+  const { data: activeHoldData, isFetching: activeHoldFetching, refetch: refetchActiveHold } = useQuery({
+    queryKey: ['my-active-hold', userId],
+    queryFn: () => bookingService.getMyActiveHold(),
+    enabled: isOnline && Boolean(userId),
+    refetchInterval: 15000,
+  });
+
+  useEffect(() => {
+    if (!isOnline || !userId || offlinePendingHold || activeHoldFetching) return;
+    if (activeHoldData && activeHoldData._id) {
+      setHoldBooking(activeHoldData);
+      saveActiveHold(userId, { ...activeHoldData, isOfflineOptimistic: false });
+    } else if (activeHoldData === null && holdBooking && !holdBooking.isOfflineOptimistic) {
+      clearActiveHold(userId);
+      setHoldBooking(null);
+    }
+  }, [activeHoldData, activeHoldFetching, isOnline, userId, offlinePendingHold, holdBooking]);
+
+  // Auto-expire locally only when the hold timer genuinely hits 0
+  useEffect(() => {
+    if (holdExpired && holdBooking) {
       toast.error('Your reservation hold has expired. Please select a slot again.');
       setHoldBooking(null);
       setSelectedSlot(null);
+      if (userId) clearActiveHold(userId);
     }
-  }, [holdExpired]);
+  }, [holdExpired, holdBooking, userId]);
 
   const { data: machinesData, isLoading: machinesLoading } = useQuery({
     queryKey: ['machines-all'],
-    queryFn: () => machineService.getMachines({ limit: 100 }),
+    queryFn: async () => {
+      const res = await machineService.getMachines({ limit: 100 });
+      if (Array.isArray(res?.data)) {
+        cacheMachines(res.data).catch(() => {});
+      }
+      return res;
+    },
+    enabled: isOnline,
     refetchInterval: 15000,
   });
 
-  const { data: slotsData, isLoading: slotsLoading, refetch: refetchSlots } = useQuery({
+  useEffect(() => {
+    getCachedMachines().then((cached) => {
+      if (Array.isArray(cached) && cached.length > 0) setOfflineMachines(cached);
+    });
+  }, []);
+
+  const {
+    data: slotsData,
+    isLoading: slotsLoading,
+    refetch: refetchSlots,
+  } = useQuery({
     queryKey: ['machine-slots', selectedMachineId, selectedDate],
-    queryFn: () => bookingService.getAvailability(selectedMachineId, selectedDate),
-    enabled: !!selectedMachineId && !!selectedDate,
+    queryFn: async () => {
+      const slots = await bookingService.getAvailability(selectedMachineId, selectedDate);
+      saveCachedSlots(selectedMachineId, selectedDate, slots).catch(() => {});
+      return slots;
+    },
+    enabled: isOnline && !!selectedMachineId && !!selectedDate,
     refetchInterval: 15000,
   });
 
-  const machines = machinesData?.data || [];
-  const slots = slotsData || [];
+  useEffect(() => {
+    if (selectedMachineId && selectedDate) {
+      getCachedSlots(selectedMachineId, selectedDate).then((cached) => {
+        if (Array.isArray(cached)) setOfflineSlots(cached);
+      });
+    }
+  }, [selectedMachineId, selectedDate]);
+
+  const machines = machinesData?.data || offlineMachines || [];
 
   // Default select first non-maintenance machine if none selected
   useEffect(() => {
@@ -68,22 +209,95 @@ export function BookingPage() {
     }
   }, [machines, selectedMachineId]);
 
+  const rawSlots = slotsData || offlineSlots || [];
+
+  // Recognize the current user's active server OR offline optimistic hold inside the grid
+  const slots = useMemo(() => {
+    const activeHoldForView = holdBooking;
+    const holdMachineId =
+      activeHoldForView?.machineId?._id || activeHoldForView?.machineId || null;
+    const holdDateStr = activeHoldForView?.slotDate
+      ? formatDate(activeHoldForView.slotDate, 'yyyy-MM-dd')
+      : null;
+
+    return rawSlots.map((slot) => {
+      const isServerOwnHold =
+        slot.status === 'held' &&
+        Boolean(userId) &&
+        slot.booking?.userId?.toString() === userId.toString();
+
+      const matchesLocalHold =
+        activeHoldForView &&
+        holdMachineId === selectedMachineId &&
+        holdDateStr === selectedDate &&
+        activeHoldForView.slotIndex === slot.index;
+
+      if (isServerOwnHold || matchesLocalHold) {
+        return {
+          ...slot,
+          status: 'held',
+          isOwnHold: true,
+          isOfflinePending: Boolean(activeHoldForView?.isOfflineOptimistic),
+        };
+      }
+      return slot;
+    });
+  }, [rawSlots, holdBooking, userId, selectedMachineId, selectedDate]);
+
+  const selectedMachine = machines.find((m) => m._id === selectedMachineId);
+  const isSelectedMachineUnavailable =
+    selectedMachine?.status === 'MAINTENANCE' || selectedMachine?.status === 'OUT_OF_SERVICE';
+
+  const queueOptimisticHold = useCallback(
+    async (idempotencyKey) => {
+      const holdExpiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+      const optimisticHold = {
+        _id: `offline-${idempotencyKey}`,
+        idempotencyKey,
+        userId,
+        machineId: selectedMachine || {
+          _id: selectedMachineId,
+          machineName: 'Selected Machine',
+          facilityName: 'Laundry Room',
+        },
+        slotDate: selectedDate,
+        slotIndex: selectedSlot.index,
+        slotStart: selectedSlot.start,
+        slotEnd: selectedSlot.end,
+        status: 'HOLD',
+        holdExpiresAt,
+        isOfflineOptimistic: true,
+      };
+
+      const queuedId = await queueOfflineAction(
+        'CREATE_HOLD',
+        {
+          machineId: selectedMachineId,
+          slotDate: selectedDate,
+          slotIndex: selectedSlot.index,
+        },
+        idempotencyKey,
+        userId
+      );
+      await saveActiveHold(userId, optimisticHold);
+      await registerBackgroundSync('sync-offline-bookings');
+      setOfflinePendingHold({ id: queuedId, idempotencyKey });
+      setHoldBooking(optimisticHold);
+      toast.success('Offline hold active! Will auto-sync when connection returns.');
+    },
+    [selectedMachine, selectedMachineId, selectedDate, selectedSlot, userId]
+  );
+
   const handleCreateHold = async () => {
     if (!selectedMachineId || !selectedSlot) {
       toast.error('Please select both a machine and a 40-minute slot');
       return;
     }
 
-    const idempotencyKey = `hold-${selectedMachineId}-${selectedDate}-${selectedSlot.index}-${Date.now()}`;
+    const idempotencyKey = generateIdempotencyKey();
 
     if (!isOnline) {
-      // Offline hold queuing
-      await queueOfflineAction('CREATE_HOLD', {
-        machineId: selectedMachineId,
-        slotDate: selectedDate,
-        slotIndex: selectedSlot.index,
-      }, idempotencyKey);
-      toast.success('Queued offline! Will automatically hold when network returns.');
+      await queueOptimisticHold(idempotencyKey);
       return;
     }
 
@@ -96,11 +310,21 @@ export function BookingPage() {
         idempotencyKey,
       });
 
+      setOfflinePendingHold(null);
+      queryClient.setQueryData(['my-active-hold', userId], res);
       setHoldBooking(res);
+      if (userId) await saveActiveHold(userId, { ...res, isOfflineOptimistic: false });
+      queryClient.invalidateQueries({ queryKey: ['my-active-hold'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
       toast.success('Slot temporarily locked! Confirm within 5 minutes.');
     } catch (err) {
-      toast.error(err.message || 'Slot hold failed');
-      refetchSlots();
+      // Seamless fallback to offline optimistic hold if connectivity dropped mid-request
+      if (!err?.response || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        await queueOptimisticHold(idempotencyKey);
+      } else {
+        toast.error(err.message || 'Slot hold failed');
+        refetchSlots();
+      }
     } finally {
       setHolding(false);
     }
@@ -108,14 +332,55 @@ export function BookingPage() {
 
   const handleConfirmBooking = async () => {
     if (!holdBooking?._id) return;
+    const confirmIdempotencyKey = generateIdempotencyKey();
+
+    if (!isOnline || holdBooking.isOfflineOptimistic) {
+      setConfirming(true);
+      try {
+        await queueOfflineAction(
+          'CONFIRM_BOOKING',
+          {
+            bookingId: holdBooking._id,
+            holdIdempotencyKey: holdBooking.idempotencyKey,
+          },
+          confirmIdempotencyKey,
+          userId
+        );
+        await registerBackgroundSync('sync-offline-bookings');
+        if (userId) await clearActiveHold(userId);
+        setHoldBooking(null);
+        setOfflinePendingHold(null);
+        toast.success('Confirmation queued offline! It will finalize automatically when back online.');
+        navigate('/my-bookings');
+      } finally {
+        setConfirming(false);
+      }
+      return;
+    }
 
     setConfirming(true);
     try {
-      await bookingService.confirmBooking(holdBooking._id);
+      await bookingService.confirmBooking(holdBooking._id, confirmIdempotencyKey);
+      if (userId) await clearActiveHold(userId);
+      setHoldBooking(null);
+      queryClient.invalidateQueries({ queryKey: ['my-active-hold'] });
+      queryClient.invalidateQueries({ queryKey: ['my-bookings-active'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
       toast.success('Booking confirmed successfully!');
       navigate('/my-bookings');
     } catch (err) {
-      toast.error(err.message || 'Confirmation failed');
+      if (!err?.response) {
+        await queueOfflineAction(
+          'CONFIRM_BOOKING',
+          { bookingId: holdBooking._id, holdIdempotencyKey: holdBooking.idempotencyKey },
+          confirmIdempotencyKey,
+          userId
+        );
+        await registerBackgroundSync('sync-offline-bookings');
+        toast.success('Network interrupted — confirmation queued for Background Sync!');
+      } else {
+        toast.error(err.message || 'Confirmation failed');
+      }
     } finally {
       setConfirming(false);
     }
@@ -124,36 +389,63 @@ export function BookingPage() {
   const handleCancelHold = async () => {
     if (!holdBooking?._id) return;
     try {
-      await bookingService.cancelBooking(holdBooking._id, 'Resident cancelled temporary hold');
+      if (holdBooking.isOfflineOptimistic) {
+        await removeOfflineActionsForHold(holdBooking.idempotencyKey);
+      } else {
+        await bookingService.cancelBooking(holdBooking._id, 'Resident cancelled temporary hold');
+      }
+      if (userId) await clearActiveHold(userId);
       setHoldBooking(null);
+      setOfflinePendingHold(null);
       setSelectedSlot(null);
+      queryClient.invalidateQueries({ queryKey: ['my-active-hold'] });
       refetchSlots();
       toast('Hold released');
-    } catch (err) {
+    } catch (_err) {
       toast.error('Failed to cancel hold');
     }
   };
 
-  const selectedMachine = machines.find((m) => m._id === selectedMachineId);
-  const isSelectedMachineUnavailable =
-    selectedMachine?.status === 'MAINTENANCE' || selectedMachine?.status === 'OUT_OF_SERVICE';
+  const holdMachineDisplay =
+    holdBooking?.machineId?.machineName
+      ? holdBooking.machineId
+      : machines.find((m) => m._id === (holdBooking?.machineId?._id || holdBooking?.machineId)) ||
+        selectedMachine;
+
+  const holdSlotRange = holdBooking?.slotStart && holdBooking?.slotEnd
+    ? formatSlotTimeRange({ start: holdBooking.slotStart, end: holdBooking.slotEnd })
+    : formatSlotTimeRange(selectedSlot);
+
+  const holdDateDisplay = holdBooking?.slotDate
+    ? formatDate(holdBooking.slotDate, 'yyyy-MM-dd')
+    : selectedDate;
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-800">Book Laundry Machine</h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Select machine, date, and guaranteed 40-minute slot. Holds expire in 5 minutes.
-        </p>
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-800">Book Laundry Machine</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Select machine, date, and guaranteed 40-minute slot. Holds expire in 5 minutes.
+          </p>
+        </div>
+        {!isOnline && (
+          <Badge variant="warning" className="flex items-center gap-1.5">
+            <WifiOff className="w-3.5 h-3.5" />
+            Offline Queue Mode
+          </Badge>
+        )}
       </div>
 
       {holdBooking && !holdExpired ? (
-        /* Step 3: Temporary Hold Confirmation Screen */
+        /* Step 3: Persistent Temporary Hold Confirmation Screen */
         <Card className="border-primary-200 bg-primary-50/20 shadow-md">
           <CardHeader className="bg-primary-50/60">
             <CardTitle className="text-primary-800 flex items-center gap-2">
               <Clock className="w-5 h-5 text-primary-600" />
-              Temporary Hold Active
+              {holdBooking.isOfflineOptimistic
+                ? 'Optimistic Hold Active (Offline Sync Queued)'
+                : 'Temporary Hold Active'}
             </CardTitle>
             <div className="px-3 py-1 bg-primary-600 text-white rounded-full font-mono text-xs font-bold animate-pulse">
               {holdTimer}
@@ -161,10 +453,20 @@ export function BookingPage() {
           </CardHeader>
           <CardBody className="p-6 space-y-4">
             <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-2 text-sm text-slate-700">
-              <p><strong>Machine:</strong> {selectedMachine?.machineName} ({selectedMachine?.facilityName})</p>
+              <p>
+                <strong>Machine:</strong> {holdMachineDisplay?.machineName || 'Washing Machine'}{' '}
+                {holdMachineDisplay?.facilityName ? `(${holdMachineDisplay.facilityName})` : ''}
+              </p>
               <p><strong>Cycle:</strong> 40 Minutes (Wash + Tumble Dry)</p>
-              <p><strong>Slot:</strong> {formatSlotTimeRange(selectedSlot)} on {selectedDate}</p>
-              <p><strong>Status:</strong> <span className="text-amber-600 font-semibold uppercase">Temporary Hold</span></p>
+              <p><strong>Slot:</strong> {holdSlotRange} on {holdDateDisplay}</p>
+              <p>
+                <strong>Status:</strong>{' '}
+                <span className="text-amber-600 font-semibold uppercase">
+                  {holdBooking.isOfflineOptimistic
+                    ? 'Pending Background Sync (Held Locally)'
+                    : 'Temporary Hold (Locked for You)'}
+                </span>
+              </p>
             </div>
 
             <div className="flex items-center gap-3">
@@ -174,7 +476,9 @@ export function BookingPage() {
                 icon={CheckCircle2}
                 className="flex-1"
               >
-                Confirm Reservation Now
+                {holdBooking.isOfflineOptimistic || !isOnline
+                  ? 'Queue Confirmation Offline'
+                  : 'Confirm Reservation Now'}
               </Button>
               <Button variant="secondary" onClick={handleCancelHold}>
                 Release Hold
@@ -190,7 +494,7 @@ export function BookingPage() {
               <CardTitle>1. Select Machine</CardTitle>
             </CardHeader>
             <CardBody className="p-6">
-              {machinesLoading ? (
+              {machinesLoading && machines.length === 0 ? (
                 <Spinner />
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
@@ -258,13 +562,19 @@ export function BookingPage() {
                 </div>
               )}
 
-              {slotsLoading ? (
+              {slotsLoading && slots.length === 0 ? (
                 <div className="p-8 flex justify-center"><Spinner /></div>
               ) : (
                 <TimeSlotPicker
                   slots={slots}
                   selectedSlot={selectedSlot}
                   onSelectSlot={setSelectedSlot}
+                  currentUserId={userId}
+                  onResumeHold={() => {
+                    refetchActiveHold().then(({ data }) => {
+                      if (data) setHoldBooking(data);
+                    });
+                  }}
                 />
               )}
 
@@ -281,7 +591,7 @@ export function BookingPage() {
                   disabled={!selectedSlot || isSelectedMachineUnavailable}
                   onClick={handleCreateHold}
                 >
-                  Hold Slot (5 Mins)
+                  {isOnline ? 'Hold Slot (5 Mins)' : 'Hold Offline (5 Mins)'}
                 </Button>
               </div>
             </CardBody>

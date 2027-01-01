@@ -2,7 +2,13 @@ import React from 'react';
 import { cn, formatSlotTimeRange } from '../../lib/utils';
 import { Clock } from 'lucide-react';
 
-export function TimeSlotPicker({ slots = [], selectedSlot, onSelectSlot }) {
+export function TimeSlotPicker({
+  slots = [],
+  selectedSlot,
+  onSelectSlot,
+  currentUserId = null,
+  onResumeHold = null,
+}) {
   if (!slots.length) {
     return (
       <div className="p-8 text-center text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-200">
@@ -16,7 +22,12 @@ export function TimeSlotPicker({ slots = [], selectedSlot, onSelectSlot }) {
       {slots.map((slot) => {
         const isSelected = selectedSlot?.index === slot.index;
         const isAvailable = slot.status === 'available';
-        const isHeld = slot.status === 'held';
+        const isOwnHold =
+          Boolean(slot.isOwnHold) ||
+          (slot.status === 'held' &&
+            Boolean(currentUserId) &&
+            slot.booking?.userId?.toString() === currentUserId.toString());
+        const isHeld = slot.status === 'held' && !isOwnHold;
         const isBooked = slot.status === 'booked';
         const isMaintenance = slot.status === 'maintenance';
         const isPast = slot.status === 'past';
@@ -24,7 +35,11 @@ export function TimeSlotPicker({ slots = [], selectedSlot, onSelectSlot }) {
         let badgeColor = 'bg-white border-slate-200 text-slate-700 hover:border-primary-500 hover:bg-primary-50/50';
         let statusLabel = 'Available';
 
-        if (isSelected) {
+        if (isOwnHold) {
+          badgeColor =
+            'bg-indigo-50 border-indigo-400 text-indigo-800 ring-2 ring-indigo-300 hover:bg-indigo-100';
+          statusLabel = slot.isOfflinePending ? 'Your Offline Hold' : 'Your Hold • Confirm';
+        } else if (isSelected) {
           badgeColor = 'bg-primary-600 border-primary-600 text-white shadow-sm ring-2 ring-primary-300';
         } else if (isHeld) {
           badgeColor = 'bg-amber-50 border-amber-200 text-amber-700 opacity-60 cursor-not-allowed';
@@ -40,12 +55,22 @@ export function TimeSlotPicker({ slots = [], selectedSlot, onSelectSlot }) {
           statusLabel = 'Past';
         }
 
+        const handleSlotClick = () => {
+          if (isOwnHold && onResumeHold) {
+            onResumeHold(slot);
+            return;
+          }
+          if (isAvailable) {
+            onSelectSlot(slot);
+          }
+        };
+
         return (
           <button
             key={slot.index}
             type="button"
-            disabled={!isAvailable}
-            onClick={() => onSelectSlot(slot)}
+            disabled={!isAvailable && !(isOwnHold && onResumeHold)}
+            onClick={handleSlotClick}
             className={cn(
               'flex flex-col items-center justify-center p-3 rounded-lg border text-center transition-all',
               badgeColor
@@ -55,7 +80,12 @@ export function TimeSlotPicker({ slots = [], selectedSlot, onSelectSlot }) {
               <Clock className="w-3.5 h-3.5 opacity-70" />
               <span>{formatSlotTimeRange(slot)}</span>
             </div>
-            <span className={cn('text-[10px] mt-1 uppercase font-medium tracking-wider', isSelected ? 'text-primary-100' : 'text-slate-400')}>
+            <span
+              className={cn(
+                'text-[10px] mt-1 uppercase font-medium tracking-wider',
+                isSelected ? 'text-primary-100' : isOwnHold ? 'text-indigo-700 font-bold' : 'text-slate-400'
+              )}
+            >
               {statusLabel}
             </span>
           </button>

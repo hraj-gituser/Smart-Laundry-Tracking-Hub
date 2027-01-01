@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getSocket, disconnectSocket } from '../lib/socket';
+import { getAccessToken } from '../lib/api';
 import { useAuth } from './useAuth';
 import { authService } from '../services/authService';
 import { SOCKET_EVENTS } from '../lib/constants';
@@ -37,6 +38,10 @@ export function SocketProvider({ children }) {
       setConnected(true);
       if (user.societyId) {
         s.emit(SOCKET_EVENTS.JOIN_SOCIETY, { societyId: user.societyId });
+      }
+      // If connectionStateRecovery could not replay missed events (>2m offline), hydrate fresh state
+      if (!s.recovered) {
+        refreshData();
       }
     };
 
@@ -76,7 +81,27 @@ export function SocketProvider({ children }) {
       }
     };
 
-    s.connect();
+    const onTokenRefreshed = (evt) => {
+      const nextToken = evt?.detail?.token || getAccessToken();
+      if (!nextToken) return;
+      if (s.connected) {
+        s.emit('auth:refresh', { token: nextToken });
+      } else {
+        s.connect();
+      }
+    };
+
+    const onFaultAlert = (payload) => {
+      if (user?.role === 'super_admin') {
+        queryClient.invalidateQueries({ queryKey: ['admin-faulty-machines'] });
+        const count = payload?.faultyMachines?.length || 1;
+        toast.error(`Alert: ${count} machine(s) exceeded 2 maintenance schedules in 7 days!`);
+      }
+    };
+
+    if (getAccessToken()) {
+      s.connect();
+    }
 
     const refreshData = () => {
       queryClient.invalidateQueries({ queryKey: ['machines'] });
@@ -84,11 +109,15 @@ export function SocketProvider({ children }) {
       queryClient.invalidateQueries({ queryKey: ['machines-all'] });
       queryClient.invalidateQueries({ queryKey: ['my-bookings-active'] });
       queryClient.invalidateQueries({ queryKey: ['my-bookings-all'] });
+      queryClient.invalidateQueries({ queryKey: ['my-active-hold'] });
       queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
       queryClient.invalidateQueries({ queryKey: ['admin-machines'] });
       queryClient.invalidateQueries({ queryKey: ['admin-machines-selection'] });
       queryClient.invalidateQueries({ queryKey: ['admin-bookings-all'] });
       queryClient.invalidateQueries({ queryKey: ['admin-maintenance'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-faulty-machines'] });
+      queryClient.invalidateQueries({ queryKey: ['analytics-trends'] });
+      queryClient.invalidateQueries({ queryKey: ['analytics-peak-hours'] });
       queryClient.invalidateQueries({ queryKey: ['admin-users-list'] });
       queryClient.invalidateQueries({ queryKey: ['admin-societies-list'] });
       queryClient.invalidateQueries({ queryKey: ['admin-societies-select'] });
@@ -121,7 +150,9 @@ export function SocketProvider({ children }) {
     s.on('disconnect', onDisconnect);
     s.on('connect_error', onConnectError);
     s.on('auth:force_logout', onForceLogout);
+    s.on(SOCKET_EVENTS.MACHINE_FAULT_ALERT, onFaultAlert);
     eventsToWatch.forEach((evt) => s.on(evt, refreshData));
+    window.addEventListener('auth:token-refreshed', onTokenRefreshed);
 
     setSocket(s);
 
@@ -130,7 +161,9 @@ export function SocketProvider({ children }) {
       s.off('disconnect', onDisconnect);
       s.off('connect_error', onConnectError);
       s.off('auth:force_logout', onForceLogout);
+      s.off(SOCKET_EVENTS.MACHINE_FAULT_ALERT, onFaultAlert);
       eventsToWatch.forEach((evt) => s.off(evt, refreshData));
+      window.removeEventListener('auth:token-refreshed', onTokenRefreshed);
       s.disconnect();
     };
   }, [user, queryClient, forceClearAuth]);

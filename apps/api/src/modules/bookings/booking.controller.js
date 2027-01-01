@@ -14,7 +14,8 @@ const logger = require('../../utils/logger');
  */
 async function createHold(req, res, next) {
   try {
-    const { machineId, slotDate, slotIndex, idempotencyKey } = req.body;
+    const { machineId, slotDate, slotIndex } = req.body;
+    const idempotencyKey = req.body.idempotencyKey || req.headers['x-idempotency-key'];
     const userId = req.user.id;
 
     const result = await bookingService.createHold(userId, machineId, slotDate, slotIndex, idempotencyKey);
@@ -34,7 +35,8 @@ async function createHold(req, res, next) {
  */
 async function confirmBooking(req, res, next) {
   try {
-    const booking = await bookingService.confirmBooking(req.params.id, req.user.id);
+    const idempotencyKey = req.body?.idempotencyKey || req.headers['x-idempotency-key'];
+    const booking = await bookingService.confirmBooking(req.params.id, req.user.id, idempotencyKey);
     res.json(successResponse(booking, 'Booking confirmed'));
   } catch (error) {
     next(error);
@@ -192,6 +194,16 @@ async function getAvailability(req, res, next) {
   }
 }
 
+async function getMyActiveHold(req, res, next) {
+  try {
+    await bookingService.syncTimeBasedStatuses();
+    const hold = await bookingService.getMyActiveHold(req.user.id);
+    res.json(successResponse(hold || null, hold ? 'Active hold retrieved' : 'No active hold'));
+  } catch (error) {
+    next(error);
+  }
+}
+
 module.exports = {
   createHold,
   confirmBooking,
@@ -199,6 +211,7 @@ module.exports = {
   completeBooking,
   getBooking,
   getMyBookings,
+  getMyActiveHold,
   listBookings,
   getAvailability,
 };

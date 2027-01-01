@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { setApiBaseMeta } from './db';
 
 // In-memory access token storage
 let accessToken = null;
@@ -18,8 +19,11 @@ const rawApiUrl = import.meta.env.VITE_API_URL
   ? import.meta.env.VITE_API_URL.replace(/\/+$/, '')
   : '';
 
+const computedBaseUrl = rawApiUrl ? `${rawApiUrl}/api/v1` : '/api/v1';
+setApiBaseMeta(computedBaseUrl).catch(() => {});
+
 const api = axios.create({
-  baseURL: rawApiUrl ? `${rawApiUrl}/api/v1` : '/api/v1',
+  baseURL: computedBaseUrl,
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
@@ -69,6 +73,9 @@ export const refreshAccessToken = async () => {
     const payload = refreshResponse.data?.data;
     if (payload?.accessToken) {
       setAccessToken(payload.accessToken);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('auth:token-refreshed', { detail: { token: payload.accessToken } }));
+      }
     }
     return payload;
   })().finally(() => {

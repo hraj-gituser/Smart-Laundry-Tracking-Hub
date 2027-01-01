@@ -1,11 +1,14 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { machineService } from '../../services/machineService';
 import { bookingService } from '../../services/bookingService';
 import { useAuth } from '../../hooks/useAuth';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { cacheMachines, getCachedMachines, cacheBookings, getCachedBookings } from '../../lib/db';
 import { StatsCard } from '../../components/common/ControlsGroup';
 import { MachineCard } from '../../components/common/MachineCard';
 import { BookingCard } from '../../components/common/BookingCard';
+import { UsageAnalyticsSection } from '../../components/common/UsageAnalyticsSection';
 import { WashingMachine, CalendarCheck, Clock, Plus } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { Spinner, EmptyState } from '../../components/ui/Feedback';
@@ -14,28 +17,46 @@ import toast from 'react-hot-toast';
 
 export function ResidentDashboard() {
   const { user } = useAuth();
+  const isOnline = useOnlineStatus();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [cachedMachines, setCachedMachines] = useState([]);
+  const [cachedBookings, setCachedBookings] = useState([]);
+
+  useEffect(() => {
+    getCachedMachines().then(setCachedMachines);
+    getCachedBookings().then(setCachedBookings);
+  }, []);
 
   const { data: machinesData, isLoading: machinesLoading } = useQuery({
     queryKey: ['machines', user?.societyId],
-    queryFn: () => machineService.getMachines({ limit: 100 }),
+    queryFn: async () => {
+      const res = await machineService.getMachines({ limit: 100 });
+      if (Array.isArray(res?.data)) cacheMachines(res.data).catch(() => {});
+      return res;
+    },
+    enabled: isOnline,
     refetchInterval: 15000,
   });
 
   const { data: bookingsData, isLoading: bookingsLoading, refetch: refetchBookings } = useQuery({
     queryKey: ['my-bookings-active'],
-    queryFn: () => bookingService.getMyBookings({ limit: 100 }),
+    queryFn: async () => {
+      const res = await bookingService.getMyBookings({ limit: 100 });
+      if (Array.isArray(res?.data)) cacheBookings(res.data).catch(() => {});
+      return res;
+    },
+    enabled: isOnline,
     refetchInterval: 15000,
   });
 
-  const machines = machinesData?.data || [];
+  const machines = machinesData?.data || cachedMachines || [];
   const totalMachinesCount = machinesData?.meta?.total ?? machines.length;
   const availableMachinesCount =
     machinesData?.meta?.statusCounts?.AVAILABLE ??
     machines.filter((m) => m.status === 'AVAILABLE').length;
 
-  const activeBookings = (bookingsData?.data || [])
+  const activeBookings = (bookingsData?.data || cachedBookings || [])
     .filter((b) => ['HOLD', 'CONFIRMED', 'IN_PROGRESS'].includes(b.status));
   const activeBookingsCount = bookingsData?.meta?.activeCount ?? activeBookings.length;
   const bookings = activeBookings.slice(0, 6);
@@ -138,7 +159,7 @@ export function ResidentDashboard() {
           </Button>
         </div>
 
-        {machinesLoading ? (
+        {machinesLoading && machines.length === 0 ? (
           <div className="p-8 flex justify-center"><Spinner /></div>
         ) : machines.length === 0 ? (
           <EmptyState
@@ -158,6 +179,8 @@ export function ResidentDashboard() {
           </div>
         )}
       </div>
+
+      <UsageAnalyticsSection />
     </div>
   );
 }

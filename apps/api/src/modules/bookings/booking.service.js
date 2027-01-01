@@ -41,11 +41,24 @@ const HOLD_EXPIRY_SECONDS = (BOOKING_CONSTANTS.HOLD_EXPIRY_MINUTES || 5) * 60;
  * 5. BullMQ delayed job for automatic hold expiration
  */
 async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey) {
-  // 1. Check idempotency
+  const normalizedSlotDate = getDateOnly(slotDate);
+  const now = new Date();
+
+  // 1. Check idempotency key (supports both retry safety & fresh status lookup)
   if (idempotencyKey) {
     const existing = await IdempotencyKey.findOne({ key: idempotencyKey });
     if (existing) {
+      if (existing.userId && existing.userId.toString() !== userId.toString()) {
+        throw new ConflictError('Idempotency key belongs to another user');
+      }
       logger.info(`Idempotency hit for key: ${idempotencyKey}`);
+      if (existing.response?._id) {
+        const latestBooking = await Booking.findById(existing.response._id)
+          .populate('machineId', 'machineName machineId facilityName capacity societyId');
+        if (latestBooking) {
+          return { booking: latestBooking, isIdempotent: true };
+        }
+      }
       return { booking: existing.response, isIdempotent: true };
     }
   }
@@ -70,7 +83,6 @@ async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey
   }
 
   // 4. Check slot is in the future
-  const now = new Date();
   if (targetSlot.start <= now) {
     throw new ValidationError('Cannot book a time slot in the past');
   }
@@ -83,7 +95,23 @@ async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey
     throw new ValidationError(`Cannot book more than ${maxAdvanceDays} days in advance`);
   }
 
-  // 6. Check maintenance conflicts
+  // 6. Recover existing active hold owned by this exact user for the same slot
+  // (Prevents self-conflict on page refresh, network drop retries, or offline reconnect sync)
+  const ownActiveHold = await Booking.findOne({
+    userId,
+    machineId: machine._id,
+    slotDate: normalizedSlotDate,
+    slotIndex,
+    status: BOOKING_STATUS.HOLD,
+    holdExpiresAt: { $gt: now },
+  }).populate('machineId', 'machineName machineId facilityName capacity societyId');
+
+  if (ownActiveHold) {
+    logger.info(`Recovering active hold ${ownActiveHold._id} for user=${userId}`);
+    return { booking: ownActiveHold, isIdempotent: true };
+  }
+
+  // 6b. Check maintenance conflicts
   const maintenanceConflict = await Maintenance.findOne({
     machineId: machine._id,
     status: { $in: ['SCHEDULED', 'IN_PROGRESS'] },
@@ -108,7 +136,7 @@ async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey
   }
 
   // 8. Redis SETNX for fast distributed coordination
-  const slotDateStr = getDateOnly(slotDate).toISOString().split('T')[0];
+  const slotDateStr = normalizedSlotDate.toISOString().split('T')[0];
   const redisKey = `hold:${machineId}:${slotDateStr}:${slotIndex}`;
   const redis = getRedis();
 
@@ -116,6 +144,18 @@ async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey
   if (redis) {
     const result = await redis.set(redisKey, 'pending', 'EX', HOLD_EXPIRY_SECONDS, 'NX');
     if (!result) {
+      // Double-check if the holder is the same user (race between concurrent client requests)
+      const raceOwnHold = await Booking.findOne({
+        userId,
+        machineId: machine._id,
+        slotDate: normalizedSlotDate,
+        slotIndex,
+        status: BOOKING_STATUS.HOLD,
+        holdExpiresAt: { $gt: new Date() },
+      }).populate('machineId', 'machineName machineId facilityName capacity societyId');
+      if (raceOwnHold) {
+        return { booking: raceOwnHold, isIdempotent: true };
+      }
       throw new ConflictError('This time slot is already held or booked by another user');
     }
     redisLockAcquired = true;
@@ -129,7 +169,7 @@ async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey
       userId,
       machineId: machine._id,
       societyId: machine.societyId,
-      slotDate: getDateOnly(slotDate),
+      slotDate: normalizedSlotDate,
       slotIndex,
       slotStart: targetSlot.start,
       slotEnd: targetSlot.end,
@@ -139,6 +179,7 @@ async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey
     });
 
     await booking.save();
+    await booking.populate('machineId', 'machineName machineId facilityName capacity societyId');
 
     // 10. Update Redis key with booking ID
     if (redis && redisLockAcquired) {
@@ -164,13 +205,17 @@ async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey
 
     // 12. Store idempotency record
     if (idempotencyKey) {
-      await IdempotencyKey.create({
-        key: idempotencyKey,
-        userId,
-        response: booking.toObject(),
-        statusCode: 201,
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      });
+      try {
+        await IdempotencyKey.create({
+          key: idempotencyKey,
+          userId,
+          response: booking.toObject(),
+          statusCode: 201,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        });
+      } catch (idemErr) {
+        if (idemErr.code !== 11000) throw idemErr;
+      }
     }
 
     // 13. Emit socket event
@@ -187,6 +232,25 @@ async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey
 
     // Handle MongoDB duplicate key error (concurrent request slipped past Redis)
     if (error.code === 11000) {
+      if (idempotencyKey) {
+        const existingIdem = await IdempotencyKey.findOne({ key: idempotencyKey, userId });
+        if (existingIdem?.response?._id) {
+          const replayBooking = await Booking.findById(existingIdem.response._id)
+            .populate('machineId', 'machineName machineId facilityName capacity societyId');
+          if (replayBooking) return { booking: replayBooking, isIdempotent: true };
+        }
+      }
+      const concurrentOwnHold = await Booking.findOne({
+        userId,
+        machineId: machine._id,
+        slotDate: normalizedSlotDate,
+        slotIndex,
+        status: BOOKING_STATUS.HOLD,
+        holdExpiresAt: { $gt: new Date() },
+      }).populate('machineId', 'machineName machineId facilityName capacity societyId');
+      if (concurrentOwnHold) {
+        return { booking: concurrentOwnHold, isIdempotent: true };
+      }
       throw new ConflictError('This time slot is already booked');
     }
 
@@ -197,12 +261,27 @@ async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey
 /**
  * Confirm a booking hold before it expires
  */
-async function confirmBooking(bookingId, userId) {
+async function confirmBooking(bookingId, userId, idempotencyKey = null) {
+  if (idempotencyKey) {
+    const existingIdem = await IdempotencyKey.findOne({ key: idempotencyKey, userId });
+    if (existingIdem?.response?._id) {
+      const confirmedReplay = await Booking.findById(existingIdem.response._id)
+        .populate('machineId', 'machineName machineId facilityName capacity societyId');
+      if (confirmedReplay) return confirmedReplay;
+    }
+  }
+
   const booking = await Booking.findById(bookingId);
   if (!booking) throw new NotFoundError('Booking not found');
 
   if (booking.userId.toString() !== userId.toString()) {
     throw new ValidationError('You can only confirm your own bookings');
+  }
+
+  // Allow idempotent replay when confirmation already succeeded (e.g. offline retry after network drop)
+  if (idempotencyKey && booking.status === BOOKING_STATUS.CONFIRMED) {
+    await booking.populate('machineId', 'machineName machineId facilityName capacity societyId');
+    return booking;
   }
 
   if (booking.status !== BOOKING_STATUS.HOLD) {
@@ -220,6 +299,21 @@ async function confirmBooking(bookingId, userId) {
   booking.status = BOOKING_STATUS.CONFIRMED;
   booking.confirmedAt = new Date();
   await booking.save();
+  await booking.populate('machineId', 'machineName machineId facilityName capacity societyId');
+
+  if (idempotencyKey) {
+    try {
+      await IdempotencyKey.create({
+        key: idempotencyKey,
+        userId,
+        response: booking.toObject(),
+        statusCode: 200,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      });
+    } catch (idemErr) {
+      if (idemErr.code !== 11000) throw idemErr;
+    }
+  }
 
   // Release Redis hold key (database constraint is now the authority)
   releaseRedisHold(booking);
@@ -246,6 +340,19 @@ async function confirmBooking(bookingId, userId) {
 
   logger.info(`Booking confirmed: ${bookingId}`);
   return booking;
+}
+
+/**
+ * Retrieve the user's current active unexpired hold
+ */
+async function getMyActiveHold(userId) {
+  return Booking.findOne({
+    userId,
+    status: BOOKING_STATUS.HOLD,
+    holdExpiresAt: { $gt: new Date() },
+  })
+    .populate('machineId', 'machineName machineId facilityName capacity societyId')
+    .sort({ createdAt: -1 });
 }
 
 /**
@@ -714,6 +821,7 @@ module.exports = {
   expireHold,
   startBooking,
   completeBooking,
+  getMyActiveHold,
   getAvailability,
   cleanupExpiredHolds,
   autoStartBookings,

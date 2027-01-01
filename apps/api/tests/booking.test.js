@@ -286,4 +286,96 @@ describe('Booking API', () => {
       expect(res.body.data[0]).toHaveProperty('index');
     });
   });
+
+  describe('Active Hold Recovery & Idempotency (Reload / Offline Reconnect)', () => {
+    it('should return user active hold via GET /api/v1/bookings/my-active-hold and recover same-user retries idempotently', async () => {
+      const futureDate = new Date();
+      futureDate.setDate(futureDate.getDate() + 2);
+      const slotDate = futureDate.toISOString().split('T')[0];
+      const idempotencyKey = 'offline-sync-idem-key-001';
+
+      // 1. Initial hold created (e.g. synced from offline queue)
+      const firstRes = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .set('X-Idempotency-Key', idempotencyKey)
+        .send({
+          machineId: machineId.toString(),
+          slotDate,
+          slotIndex: 7,
+          idempotencyKey,
+        });
+
+      expect(firstRes.status).toBe(201);
+      const createdId = firstRes.body.data._id;
+
+      // 2. Refresh recovery endpoint restores the active hold card with machine metadata
+      const activeHoldRes = await request(app)
+        .get('/api/v1/bookings/my-active-hold')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(activeHoldRes.status).toBe(200);
+      expect(activeHoldRes.body.data).toBeTruthy();
+      expect(activeHoldRes.body.data._id).toBe(createdId);
+      expect(activeHoldRes.body.data.machineId.machineName).toBe('Test Machine 1');
+
+      // 3. Replaying same idempotencyKey returns HTTP 200 and same booking (no duplicate)
+      const replayRes = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .set('X-Idempotency-Key', idempotencyKey)
+        .send({
+          machineId: machineId.toString(),
+          slotDate,
+          slotIndex: 7,
+          idempotencyKey,
+        });
+
+      expect(replayRes.status).toBe(200);
+      expect(replayRes.body.meta.isIdempotent).toBe(true);
+      expect(replayRes.body.data._id).toBe(createdId);
+
+      // 4. Same user retrying same slot even with a new client key recovers own hold instead of 409 self-conflict
+      const sameUserRetryRes = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          machineId: machineId.toString(),
+          slotDate,
+          slotIndex: 7,
+          idempotencyKey: 'new-key-after-reload',
+        });
+
+      expect(sameUserRetryRes.status).toBe(200);
+      expect(sameUserRetryRes.body.meta.isIdempotent).toBe(true);
+      expect(sameUserRetryRes.body.data._id).toBe(createdId);
+
+      // 5. Same user can confirm their recovered hold (and idempotently replay confirmation)
+      const confirmKey = 'confirm-idem-key-001';
+      const confirmRes1 = await request(app)
+        .post(`/api/v1/bookings/${createdId}/confirm`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('X-Idempotency-Key', confirmKey)
+        .send({ idempotencyKey: confirmKey });
+
+      expect(confirmRes1.status).toBe(200);
+      expect(confirmRes1.body.data.status).toBe('CONFIRMED');
+
+      const confirmRes2 = await request(app)
+        .post(`/api/v1/bookings/${createdId}/confirm`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('X-Idempotency-Key', confirmKey)
+        .send({ idempotencyKey: confirmKey });
+
+      expect(confirmRes2.status).toBe(200);
+      expect(confirmRes2.body.data._id).toBe(createdId);
+
+      // 6. Active hold should now be cleared once confirmed
+      const afterConfirmHold = await request(app)
+        .get('/api/v1/bookings/my-active-hold')
+        .set('Authorization', `Bearer ${token}`);
+      expect(afterConfirmHold.status).toBe(200);
+      expect(afterConfirmHold.body.data).toBeNull();
+    });
+  });
 });

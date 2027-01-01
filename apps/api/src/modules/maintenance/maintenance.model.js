@@ -93,6 +93,8 @@ const maintenanceSchema = new Schema(
 /* ─── Indexes ──────────────────────────────────────────────────────────────── */
 
 maintenanceSchema.index({ machineId: 1, status: 1 });
+maintenanceSchema.index({ machineId: 1, status: 1, createdAt: -1 });
+maintenanceSchema.index({ societyId: 1, createdAt: -1 });
 maintenanceSchema.index({ societyId: 1 });
 
 const Maintenance = mongoose.model('Maintenance', maintenanceSchema);

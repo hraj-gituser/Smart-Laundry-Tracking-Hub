@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { machineService } from '../../services/machineService';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { cacheMachines, getCachedMachines } from '../../lib/db';
 import { MachineCard } from '../../components/common/MachineCard';
 import { SearchInput } from '../../components/ui/Controls';
 import { Spinner, EmptyState } from '../../components/ui/Feedback';
@@ -13,6 +15,7 @@ import toast from 'react-hot-toast';
 
 export function MachinesPage() {
   const navigate = useNavigate();
+  const isOnline = useOnlineStatus();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -20,19 +23,30 @@ export function MachinesPage() {
   const [faultTitle, setFaultTitle] = useState('');
   const [faultDesc, setFaultDesc] = useState('');
   const [reporting, setReporting] = useState(false);
+  const [offlineMachines, setOfflineMachines] = useState([]);
+
+  useEffect(() => {
+    getCachedMachines().then(setOfflineMachines);
+  }, []);
 
   const { data, isLoading } = useQuery({
     queryKey: ['machines-list', search, statusFilter],
-    queryFn: () =>
-      machineService.getMachines({
+    queryFn: async () => {
+      const res = await machineService.getMachines({
         limit: 100,
         search: search || undefined,
         status: statusFilter || undefined,
-      }),
+      });
+      if (!search && !statusFilter && Array.isArray(res?.data)) {
+        cacheMachines(res.data).catch(() => {});
+      }
+      return res;
+    },
+    enabled: isOnline,
     refetchInterval: 15000,
   });
 
-  const machines = data?.data || [];
+  const machines = data?.data || offlineMachines || [];
 
   const handleReportFault = async (e) => {
     e.preventDefault();
@@ -95,7 +109,7 @@ export function MachinesPage() {
         </div>
       </div>
 
-      {isLoading ? (
+      {isLoading && machines.length === 0 ? (
         <div className="p-12 flex justify-center"><Spinner size="lg" /></div>
       ) : machines.length === 0 ? (
         <EmptyState

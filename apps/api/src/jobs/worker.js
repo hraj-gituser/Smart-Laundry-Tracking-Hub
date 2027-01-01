@@ -14,6 +14,7 @@ const {
   cleanupProcessor,
   bookingReminderProcessor,
   notificationProcessor,
+  faultEvaluationProcessor,
 } = require('./processors');
 
 const isUpstash = config.redis.host && config.redis.host.includes('upstash.io');
@@ -60,6 +61,7 @@ async function startWorkers() {
       createWorkerWithErrorHandling('cleanup', cleanupProcessor),
       createWorkerWithErrorHandling('booking-reminder', bookingReminderProcessor),
       createWorkerWithErrorHandling('notifications', notificationProcessor),
+      createWorkerWithErrorHandling('fault-evaluation', faultEvaluationProcessor),
     ];
 
     logger.info(`${workers.length} BullMQ workers started`);

@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { bookingService } from '../../services/bookingService';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { cacheBookings, getCachedBookings } from '../../lib/db';
 import { BookingCard } from '../../components/common/BookingCard';
 import { Spinner, EmptyState } from '../../components/ui/Feedback';
 import { Pagination } from '../../components/ui/Controls';
@@ -8,21 +10,36 @@ import { CalendarCheck, Filter } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export function MyBookingsPage() {
+  const isOnline = useOnlineStatus();
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
+  const [offlineBookings, setOfflineBookings] = useState([]);
+
+  useEffect(() => {
+    getCachedBookings().then(setOfflineBookings);
+  }, []);
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['my-bookings-all', page, statusFilter],
-    queryFn: () =>
-      bookingService.getMyBookings({
+    queryFn: async () => {
+      const res = await bookingService.getMyBookings({
         page,
         limit: 8,
         status: statusFilter || undefined,
-      }),
+      });
+      if (page === 1 && !statusFilter && Array.isArray(res?.data)) {
+        cacheBookings(res.data).catch(() => {});
+      }
+      return res;
+    },
+    enabled: isOnline,
     refetchInterval: 15000,
   });
 
-  const bookings = data?.data || [];
+  const bookings =
+    data?.data ||
+    (statusFilter ? offlineBookings.filter((b) => b.status === statusFilter) : offlineBookings) ||
+    [];
   const meta = data?.meta || { totalPages: 1 };
 
   const handleConfirm = async (booking) => {
@@ -76,7 +93,7 @@ export function MyBookingsPage() {
         </div>
       </div>
 
-      {isLoading ? (
+      {isLoading && bookings.length === 0 ? (
         <div className="p-12 flex justify-center"><Spinner size="lg" /></div>
       ) : bookings.length === 0 ? (
         <EmptyState

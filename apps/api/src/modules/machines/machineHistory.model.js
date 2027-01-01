@@ -55,6 +55,7 @@ const machineHistorySchema = new Schema(
 /* ─── Indexes ──────────────────────────────────────────────────────────────── */
 
 machineHistorySchema.index({ machineId: 1, timestamp: -1 });
+machineHistorySchema.index({ societyId: 1, timestamp: -1 });
 
 const MachineHistory = mongoose.model('MachineHistory', machineHistorySchema);
 

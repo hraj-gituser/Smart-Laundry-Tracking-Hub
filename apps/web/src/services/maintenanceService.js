@@ -64,6 +64,11 @@ export const analyticsService = {
     const res = await api.get('/analytics/peak-hours', { params });
     return res.data;
   },
+
+  async getFaultyMachines(params = {}) {
+    const res = await api.get('/analytics/faulty-machines', { params });
+    return res.data;
+  },
 };
 
 export const societyService = {

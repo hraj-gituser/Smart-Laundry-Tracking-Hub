@@ -183,7 +183,7 @@ After running `npm run seed`, you can sign in with any of the following sample a
 | **Resident A** | Satish Dhawan Hostel | `resident1@smartlaundry.com` | `ResidentPass123!` |
 | **Resident B** | Ramanjuan Hostel | `resident6@smartlaundry.com` | `ResidentPass123!` |
 
-> **RBAC & Hostel Flow:** Only **Super Admin** can access the **Hostels** navigation section and create new hostels. New residents on the **Get Started (Register)** page must select an existing registered hostel from the database-backed dropdown. Resident fault complaints are routed to the **Notifications** bell (with an unread blue indicator) for both Super Admin and the respective Hostel Admin until either marks the complaint solved.
+> **RBAC, Analytics & Hostel Flow:** Only **Super Admin** can access **Hostels** creation/navigation and the **Faulty Machine Alerts (`>2` maintenances within 7 days)** aggregation pipeline/dashboard panel (`GET /api/v1/analytics/faulty-machines`). **Peak Hours** (`GET /api/v1/analytics/peak-hours`) and **Daily Booking Trends** (`GET /api/v1/analytics/booking-trends`) are accessible across all roles, strictly tenant-isolated to the user's `societyId`. New residents on the **Get Started (Register)** page must select an existing registered hostel from the database-backed dropdown. Resident fault complaints are routed to the **Notifications** bell (with an unread blue indicator) for both Super Admin and the respective Hostel Admin until either marks the complaint solved.
 
 ---
 
@@ -227,11 +227,12 @@ The booking engine combines multiple safeguards to prevent double-booking:
 
 The frontend is built as an installable Progressive Web App (PWA) supporting:
 - **Installable** on desktop and mobile browsers
-- **Offline App Shell** cached via Workbox Service Worker
-- **IndexedDB Persistence** via Dexie.js for cached machines, bookings, and offline booking drafts
-- **Foreground & Background Sync** with server-authoritative conflict resolution
+- **Offline App Shell & API Caching** via Workbox Service Worker (`generateSW` + `/sw-sync.js`)
+- **IndexedDB Persistence** via Dexie.js (`cachedMachines`, `cachedBookings`, `offlineQueue`, and `syncMeta` optimistic hold recovery + non-sensitive UI profile) across offline reloads and closed-tab sessions
+- **Active Hold Recovery & Idempotency:** On mount/refresh, `/book` calls `GET /api/v1/bookings/my-active-hold` and restores active holds from IndexedDB + server state; deterministic `idempotencyKey` (`X-Idempotency-Key`) and same-user active-hold recovery prevent duplicate writes and self-conflicts upon network reconnection
+- **Service Worker Background Sync (`sync-offline-bookings`):** Replays queued offline holds and confirmations automatically via `sw-sync.js` (closed-tab via `HttpOnly` refresh cookie in RAM) or foreground `useOfflineSync` with conflict detection (`409`)
 
-> **Important:** Offline booking drafts are never treated as confirmed reservations until accepted and validated by the backend upon reconnection.
+> **Important:** Offline optimistic holds/confirmations are reconciled authoritatively by the backend against Redis `SETNX` locks and MongoDB partial unique constraints when connectivity returns.
 
 ---
 

@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Spinner } from '../../components/ui/Feedback';
 import { getStatusBadgeVariant } from '../../lib/utils';
+import { UsageAnalyticsSection } from '../../components/common/UsageAnalyticsSection';
 import { Play, CheckSquare, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -109,6 +110,8 @@ export function OperatorDashboard() {
           </Card>
         ))}
       </div>
+
+      <UsageAnalyticsSection />
     </div>
   );
 }

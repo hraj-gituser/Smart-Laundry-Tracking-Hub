@@ -47,6 +47,9 @@ export const SOCKET_EVENTS = {
   AVAILABILITY_UPDATED: 'booking:availability_updated',
   NOTIFICATION_NEW: 'notification:new',
   NOTIFICATION_READ: 'notification:read',
+  MACHINE_FAULT_ALERT: 'machine:fault_alert',
+  JOIN_SOCIETY: 'join:society',
+  LEAVE_SOCIETY: 'leave:society',
   SERVER_TIME: 'server:time',
   SYNC_REQUEST: 'sync:request',
 };

@@ -18,6 +18,7 @@ router.post('/holds', validate(createHoldSchema), bookingController.createHold);
 router.post('/:id/confirm', bookingController.confirmBooking);
 router.post('/:id/cancel', validate(cancelBookingSchema), bookingController.cancelBooking);
 router.get('/my', bookingController.getMyBookings);
+router.get('/my-active-hold', bookingController.getMyActiveHold);
 router.get('/availability/:machineId', validate(getAvailabilitySchema), bookingController.getAvailability);
 router.get('/:id', bookingController.getBooking);
 

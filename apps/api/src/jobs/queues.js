@@ -51,13 +51,14 @@ const bookingReminderQueue = createSafeQueue('booking-reminder');
 const cycleCompletionQueue = createSafeQueue('cycle-completion');
 const cleanupQueue = createSafeQueue('cleanup');
 const notificationQueue = createSafeQueue('notifications');
+const faultEvaluationQueue = createSafeQueue('fault-evaluation');
 
 function initQueues() {
   if (!getRedis()) {
     logger.warn('Redis unavailable; BullMQ queues running in fallback mode');
     return;
   }
-  const names = ['hold-expiration', 'booking-reminder', 'cycle-completion', 'cleanup', 'notifications'];
+  const names = ['hold-expiration', 'booking-reminder', 'cycle-completion', 'cleanup', 'notifications', 'fault-evaluation'];
   for (const name of names) {
     if (!queues[name]) {
       const q = new Queue(name, { connection: redisConnection });
@@ -74,5 +75,6 @@ module.exports = {
   cycleCompletionQueue,
   cleanupQueue,
   notificationQueue,
+  faultEvaluationQueue,
   initQueues,
 };

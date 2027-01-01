@@ -31,15 +31,18 @@ export default defineConfig({
         ]
       },
       workbox: {
+        importScripts: ['/sw-sync.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io\//],
         runtimeCaching: [
           {
-            urlPattern: /^https?:\/\/.*\/api\/v1\/machines/,
+            urlPattern: /^https?:\/\/.*\/api\/v1\/(machines|bookings\/availability|bookings\/my)/,
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'machines-cache',
+              cacheName: 'laundry-api-cache',
               expiration: {
-                maxEntries: 50,
+                maxEntries: 80,
                 maxAgeSeconds: 300
               }
             }
