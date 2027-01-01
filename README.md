@@ -171,17 +171,17 @@ npm run test:web
 
 ---
 
-## 🔑 Development Accounts (Seeded Demo Credentials)
+## 🔑 Development Accounts
 
 After running `npm run seed`, you can sign in with any of the following sample accounts (also displayed at the bottom of the Login and Register pages):
 
 | Role | Hostel | Email | Password |
 | :--- | :--- | :--- | :--- |
 | **Super Admin** | All Hostels | `super@smartlaundry.com` | `SuperAdmin123!` |
-| **Admin A** | Satish Dhawan Hostel | `admin.a@smartlaundry.com` | `AdminPass123!` |
-| **Admin B** | Ramanjuan Hostel | `admin.b@smartlaundry.com` | `AdminPass123!` |
 | **Resident A** | Satish Dhawan Hostel | `resident1@smartlaundry.com` | `ResidentPass123!` |
-| **Resident B** | Ramanjuan Hostel | `resident6@smartlaundry.com` | `ResidentPass123!` |
+| **Admin A** | Satish Dhawan Hostel | `admin.a@smartlaundry.com` | `AdminPass123!` |
+| **Resident B** | Ramanujan Hostel | `resident6@smartlaundry.com` | `ResidentPass123!` |
+| **Admin B** | Ramanujan Hostel | `admin.b@smartlaundry.com` | `AdminPass123!` |
 
 > **RBAC, Analytics & Hostel Flow:** Only **Super Admin** can access **Hostels** creation/navigation and the **Faulty Machine Alerts (`>2` maintenances within 7 days)** aggregation pipeline/dashboard panel (`GET /api/v1/analytics/faulty-machines`). **Peak Hours** (`GET /api/v1/analytics/peak-hours`) and **Daily Booking Trends** (`GET /api/v1/analytics/booking-trends`) are accessible across all roles, strictly tenant-isolated to the user's `societyId`. New residents on the **Get Started (Register)** page must select an existing registered hostel from the database-backed dropdown. Resident fault complaints are routed to the **Notifications** bell (with an unread blue indicator) for both Super Admin and the respective Hostel Admin until either marks the complaint solved.
 

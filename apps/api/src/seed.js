@@ -54,7 +54,7 @@ async function seed() {
         ],
       },
       {
-        name: 'Ramanjuan Hostel',
+        name: 'Ramanujan Hostel',
         address: 'Hyderabad Gate BHU',
         city: 'Varanasi',
         state: 'Uttar Pradesh',

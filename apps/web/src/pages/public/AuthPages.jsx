@@ -6,32 +6,77 @@ import { societyService } from '../../services/maintenanceService';
 import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 import { Card, CardBody } from '../../components/ui/Card';
-import { WashingMachine, Mail, Lock, Building } from 'lucide-react';
+import { WashingMachine, Mail, Lock, Building, KeyRound } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const DEV_ACCOUNTS = [
-  { role: 'Super Admin', email: 'super@smartlaundry.com', password: 'SuperAdmin123!' },
-  { role: 'Admin A (Satish Dhawan Hostel)', email: 'admin.a@smartlaundry.com', password: 'AdminPass123!' },
-  { role: 'Admin B (Ramanjuan Hostel)', email: 'admin.b@smartlaundry.com', password: 'AdminPass123!' },
-  { role: 'Resident A (Satish Dhawan Hostel)', email: 'resident1@smartlaundry.com', password: 'ResidentPass123!' },
-  { role: 'Resident B (Ramanjuan Hostel)', email: 'resident6@smartlaundry.com', password: 'ResidentPass123!' },
+  {
+    role: 'Super Admin',
+    hostel: 'All Hostels',
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
+    email: 'super@smartlaundry.com',
+    password: 'SuperAdmin123!',
+  },
+  {
+    role: 'Resident A',
+    hostel: 'Satish Dhawan Hostel',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+    email: 'resident1@smartlaundry.com',
+    password: 'ResidentPass123!',
+  },
+  {
+    role: 'Admin A',
+    hostel: 'Satish Dhawan Hostel',
+    badgeClass: 'bg-primary-50 text-primary-700 border-primary-200/80',
+    email: 'admin.a@smartlaundry.com',
+    password: 'AdminPass123!',
+  },
+  {
+    role: 'Resident B',
+    hostel: 'Ramanujan Hostel',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+    email: 'resident6@smartlaundry.com',
+    password: 'ResidentPass123!',
+  },
+  {
+    role: 'Admin B',
+    hostel: 'Ramanujan Hostel',
+    badgeClass: 'bg-primary-50 text-primary-700 border-primary-200/80',
+    email: 'admin.b@smartlaundry.com',
+    password: 'AdminPass123!',
+  },
 ];
 
 function DevAccountsBox() {
   return (
-    <div className="mt-6 p-4 rounded-xl border border-slate-200 bg-slate-50/90 text-xs">
-      <p className="font-semibold text-slate-700 mb-2">Development Accounts (Demo / Interview)</p>
-      <div className="space-y-1.5 text-slate-600">
+    <Card className="mt-5 border-slate-200/90 shadow-sm overflow-hidden">
+      <div className="px-5 py-3 bg-slate-50/90 border-b border-slate-200/70 flex items-center gap-2">
+        <div className="p-1.5 rounded-lg bg-primary-50 text-primary-600">
+          <KeyRound className="w-3.5 h-3.5" />
+        </div>
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+          Development Accounts
+        </h3>
+      </div>
+      <div className="divide-y divide-slate-100 bg-white">
         {DEV_ACCOUNTS.map((acc) => (
-          <div key={acc.email} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 border-b border-slate-200/70 pb-1 last:border-0 last:pb-0">
-            <span className="font-medium text-slate-700">{acc.role}</span>
-            <span className="font-mono text-[11px] text-slate-600">
-              {acc.email} / {acc.password}
-            </span>
+          <div key={acc.email} className="px-5 py-3 space-y-1.5 hover:bg-slate-50/60 transition-colors">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${acc.badgeClass}`}
+              >
+                {acc.role}
+              </span>
+              <span className="text-xs font-medium text-slate-500">{acc.hostel}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70 text-[11px] font-mono text-slate-700">
+              <span className="truncate">{acc.email}</span>
+              <span className="text-slate-900 font-semibold shrink-0">{acc.password}</span>
+            </div>
           </div>
         ))}
       </div>
-    </div>
+    </Card>
   );
 }
 
