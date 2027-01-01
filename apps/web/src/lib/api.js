@@ -85,6 +85,13 @@ export const refreshAccessToken = async () => {
   return inflightRefreshPromise;
 };
 
+export function isOfflineNetworkError(err) {
+  if (!err) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (err.response) return false;
+  return Boolean(err.isNetworkError || err.code === 'ERR_NETWORK' || err.message === 'Network Error');
+}
+
 api.interceptors.response.use(
   (response) => response.data,
   async (error) => {
@@ -132,7 +139,13 @@ api.interceptors.response.use(
     const baseMsg = error.response?.data?.message || error.message || 'Something went wrong';
     const fieldMsg = Array.isArray(error.response?.data?.errors) && error.response.data.errors[0]?.message;
     const message = fieldMsg ? `${baseMsg} ${fieldMsg}` : baseMsg;
-    return Promise.reject(new Error(message));
+
+    const normalizedError = new Error(message);
+    normalizedError.response = error.response;
+    normalizedError.status = error.response?.status;
+    normalizedError.code = error.response?.data?.code || error.code;
+    normalizedError.isNetworkError = !error.response;
+    return Promise.reject(normalizedError);
   }
 );
 

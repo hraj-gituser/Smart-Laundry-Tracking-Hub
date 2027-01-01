@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { bookingService } from '../../services/bookingService';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
-import { cacheBookings, getCachedBookings } from '../../lib/db';
+import { useAuth } from '../../hooks/useAuth';
+import { cacheBookings, getCachedBookings, clearActiveHold } from '../../lib/db';
 import { BookingCard } from '../../components/common/BookingCard';
 import { Spinner, EmptyState } from '../../components/ui/Feedback';
 import { Pagination } from '../../components/ui/Controls';
@@ -11,6 +12,8 @@ import toast from 'react-hot-toast';
 
 export function MyBookingsPage() {
   const isOnline = useOnlineStatus();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
   const [offlineBookings, setOfflineBookings] = useState([]);
@@ -45,7 +48,11 @@ export function MyBookingsPage() {
   const handleConfirm = async (booking) => {
     try {
       await bookingService.confirmBooking(booking._id);
+      const uid = user?._id || user?.id;
+      if (uid) clearActiveHold(uid).catch(() => {});
       toast.success('Booking confirmed!');
+      queryClient.invalidateQueries({ queryKey: ['my-active-hold'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
       refetch();
     } catch (err) {
       toast.error(err.message || 'Confirmation failed');
@@ -55,7 +62,11 @@ export function MyBookingsPage() {
   const handleCancel = async (booking) => {
     try {
       await bookingService.cancelBooking(booking._id, 'Resident requested cancellation');
+      const uid = user?._id || user?.id;
+      if (uid) clearActiveHold(uid).catch(() => {});
       toast.success('Booking cancelled');
+      queryClient.invalidateQueries({ queryKey: ['my-active-hold'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
       refetch();
     } catch (err) {
       toast.error(err.message || 'Cancellation failed');

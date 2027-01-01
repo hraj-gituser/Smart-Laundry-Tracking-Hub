@@ -17,6 +17,7 @@ import {
   registerBackgroundSync,
   db,
 } from '../../lib/db';
+import { isOfflineNetworkError } from '../../lib/api';
 import { Card, CardHeader, CardTitle, CardBody } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
@@ -91,7 +92,7 @@ export function BookingPage() {
       if (pendingHoldItem && !hasQueuedConfirm && localHold) {
         setOfflinePendingHold(pendingHoldItem);
         setHoldBooking(localHold);
-      } else if (localHold && !hasQueuedConfirm) {
+      } else if (!isOnline && localHold && !hasQueuedConfirm) {
         setHoldBooking(localHold);
       }
 
@@ -110,7 +111,9 @@ export function BookingPage() {
             setHoldBooking(null);
           }
         } catch (_err) {
-          // Preserve local IndexedDB hold if network hiccup occurred
+          if (localHold && !hasQueuedConfirm) {
+            setHoldBooking(localHold);
+          }
         }
       }
     };
@@ -125,7 +128,7 @@ export function BookingPage() {
       active = false;
       window.removeEventListener('offline-sync-completed', onOfflineSynced);
     };
-  }, [userId, isOnline]);
+  }, [userId, isOnline, queryClient]);
 
   // Keep server hold synced in background when online
   const { data: activeHoldData, isFetching: activeHoldFetching, refetch: refetchActiveHold } = useQuery({
@@ -288,9 +291,22 @@ export function BookingPage() {
     [selectedMachine, selectedMachineId, selectedDate, selectedSlot, userId]
   );
 
+  const todayDateStr = formatDate(new Date(), 'yyyy-MM-dd');
+  const maxAdvanceDateStr = formatDate(addDays(new Date(), 7), 'yyyy-MM-dd');
+
   const handleCreateHold = async () => {
     if (!selectedMachineId || !selectedSlot) {
       toast.error('Please select both a machine and a 40-minute slot');
+      return;
+    }
+
+    if (selectedDate < todayDateStr) {
+      toast.error('Cannot book a time slot in the past');
+      return;
+    }
+
+    if (selectedDate > maxAdvanceDateStr) {
+      toast.error('Cannot book more than 7 days in advance');
       return;
     }
 
@@ -318,8 +334,8 @@ export function BookingPage() {
       queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
       toast.success('Slot temporarily locked! Confirm within 5 minutes.');
     } catch (err) {
-      // Seamless fallback to offline optimistic hold if connectivity dropped mid-request
-      if (!err?.response || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      // Seamless fallback to offline optimistic hold ONLY when genuinely offline / network dropped
+      if (isOfflineNetworkError(err)) {
         await queueOptimisticHold(idempotencyKey);
       } else {
         toast.error(err.message || 'Slot hold failed');
@@ -369,7 +385,7 @@ export function BookingPage() {
       toast.success('Booking confirmed successfully!');
       navigate('/my-bookings');
     } catch (err) {
-      if (!err?.response) {
+      if (isOfflineNetworkError(err)) {
         await queueOfflineAction(
           'CONFIRM_BOOKING',
           { bookingId: holdBooking._id, holdIdempotencyKey: holdBooking.idempotencyKey },
@@ -379,6 +395,12 @@ export function BookingPage() {
         await registerBackgroundSync('sync-offline-bookings');
         toast.success('Network interrupted — confirmation queued for Background Sync!');
       } else {
+        if (err.status === 400 || err.status === 404 || err.status === 409) {
+          if (userId) await clearActiveHold(userId);
+          setHoldBooking(null);
+          queryClient.invalidateQueries({ queryKey: ['my-active-hold'] });
+          refetchSlots();
+        }
         toast.error(err.message || 'Confirmation failed');
       }
     } finally {
@@ -541,11 +563,15 @@ export function BookingPage() {
                 <Calendar className="w-4 h-4 text-slate-400" />
                 <input
                   type="date"
-                  min={formatDate(new Date(), 'yyyy-MM-dd')}
-                  max={formatDate(addDays(new Date(), 7), 'yyyy-MM-dd')}
+                  min={todayDateStr}
+                  max={maxAdvanceDateStr}
                   value={selectedDate}
                   onChange={(e) => {
-                    setSelectedDate(e.target.value);
+                    const nextDate = e.target.value;
+                    if (nextDate && nextDate > maxAdvanceDateStr) {
+                      toast.error('Cannot book more than 7 days in advance');
+                    }
+                    setSelectedDate(nextDate);
                     setSelectedSlot(null);
                   }}
                   className="border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white text-slate-700 focus:ring-primary-500"

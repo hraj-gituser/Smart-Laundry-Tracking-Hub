@@ -127,7 +127,7 @@ async function replayOfflineQueueInSW() {
               }
             }
             await deleteFromStore(db, 'offlineQueue', item.id);
-          } else if (res.status === 400 || res.status === 409) {
+          } else if (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 409) {
             await deleteFromStore(db, 'offlineQueue', item.id);
             if (item.userId) {
               await deleteFromStore(db, 'syncMeta', `activeHold:${item.userId}`);
@@ -151,7 +151,7 @@ async function replayOfflineQueueInSW() {
             },
             body: JSON.stringify({ idempotencyKey: item.idempotencyKey }),
           });
-          if (res.ok || res.status === 400 || res.status === 404) {
+          if (res.ok || res.status === 400 || res.status === 403 || res.status === 404 || res.status === 409) {
             await deleteFromStore(db, 'offlineQueue', item.id);
             if (res.ok && item.userId) {
               await deleteFromStore(db, 'syncMeta', `activeHold:${item.userId}`);

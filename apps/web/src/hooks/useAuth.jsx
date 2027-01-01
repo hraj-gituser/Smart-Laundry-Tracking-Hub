@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { authService } from '../services/authService';
-import { setAccessToken, getAccessToken, setAuthFailureHandler } from '../lib/api';
+import { setAccessToken, getAccessToken, setAuthFailureHandler, isOfflineNetworkError } from '../lib/api';
 import { saveUserSession, getUserSession, clearUserSession } from '../lib/db';
 import { disconnectSocket } from '../lib/socket';
 
@@ -97,8 +97,7 @@ export function AuthProvider({ children }) {
         scheduleProactiveRefresh(refreshed.accessToken);
       }
     } catch (err) {
-      const isNetworkFailure = !err?.response || (typeof navigator !== 'undefined' && navigator.onLine === false);
-      if (isNetworkFailure) {
+      if (isOfflineNetworkError(err)) {
         const cachedUser = await getUserSession();
         if (cachedUser) {
           setUser(cachedUser);

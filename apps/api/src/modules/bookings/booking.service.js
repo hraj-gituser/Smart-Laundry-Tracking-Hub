@@ -87,10 +87,11 @@ async function createHold(userId, machineId, slotDate, slotIndex, idempotencyKey
     throw new ValidationError('Cannot book a time slot in the past');
   }
 
-  // 5. Check advance booking limit
+  // 5. Check advance booking limit (inclusive up to end of today + maxAdvanceDays in IST)
   const maxAdvanceDays = society.maxAdvanceBookingDays || BOOKING_CONSTANTS.MAX_ADVANCE_BOOKING_DAYS;
-  const maxDate = new Date();
+  const maxDate = new Date(now);
   maxDate.setDate(maxDate.getDate() + maxAdvanceDays);
+  maxDate.setHours(23, 59, 59, 999);
   if (targetSlot.start > maxDate) {
     throw new ValidationError(`Cannot book more than ${maxAdvanceDays} days in advance`);
   }

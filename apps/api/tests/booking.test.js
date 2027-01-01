@@ -378,4 +378,61 @@ describe('Booking API', () => {
       expect(afterConfirmHold.body.data).toBeNull();
     });
   });
+
+  describe('Booking Validation Rules & Error Messages', () => {
+    const toISTDateStr = (daysOffset) => {
+      const d = new Date();
+      d.setDate(d.getDate() + daysOffset);
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(d);
+    };
+
+    it('enforces max 3 active bookings and 7-day advance booking window with explicit 400 messages', async () => {
+      const daySevenStr = toISTDateStr(7);
+
+      // Booking on day +7 (e.g. evening slot) is allowed
+      const hold7 = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate: daySevenStr, slotIndex: 30 });
+      expect(hold7.status).toBe(201);
+
+      // Booking on day +8 (>7 days in advance) fails with explicit 400 message
+      const dayEightStr = toISTDateStr(8);
+
+      const tooFarRes = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate: dayEightStr, slotIndex: 10 });
+      expect(tooFarRes.status).toBe(400);
+      expect(tooFarRes.body.message).toMatch(/more than 7 days in advance/i);
+
+      // Create 2 more active bookings so user reaches limit of 3
+      const dayTwoStr = toISTDateStr(2);
+
+      const h2 = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate: dayTwoStr, slotIndex: 12 });
+      expect(h2.status).toBe(201);
+
+      const h3 = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate: dayTwoStr, slotIndex: 13 });
+      expect(h3.status).toBe(201);
+
+      // 4th active booking must be rejected with explicit max-3 message
+      const h4 = await request(app)
+        .post('/api/v1/bookings/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ machineId: machineId.toString(), slotDate: dayTwoStr, slotIndex: 14 });
+      expect(h4.status).toBe(400);
+      expect(h4.body.message).toMatch(/already have 3 active bookings/i);
+    });
+  });
 });

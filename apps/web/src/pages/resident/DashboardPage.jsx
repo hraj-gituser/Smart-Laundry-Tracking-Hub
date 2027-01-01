@@ -4,7 +4,7 @@ import { machineService } from '../../services/machineService';
 import { bookingService } from '../../services/bookingService';
 import { useAuth } from '../../hooks/useAuth';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
-import { cacheMachines, getCachedMachines, cacheBookings, getCachedBookings } from '../../lib/db';
+import { cacheMachines, getCachedMachines, cacheBookings, getCachedBookings, clearActiveHold } from '../../lib/db';
 import { StatsCard } from '../../components/common/ControlsGroup';
 import { MachineCard } from '../../components/common/MachineCard';
 import { BookingCard } from '../../components/common/BookingCard';
@@ -64,8 +64,12 @@ export function ResidentDashboard() {
   const handleConfirm = async (booking) => {
     try {
       await bookingService.confirmBooking(booking._id);
+      const uid = user?._id || user?.id;
+      if (uid) clearActiveHold(uid).catch(() => {});
       toast.success('Booking confirmed!');
       refetchBookings();
+      queryClient.invalidateQueries({ queryKey: ['my-active-hold'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
       queryClient.invalidateQueries({ queryKey: ['machines'] });
     } catch (err) {
       toast.error(err.message || 'Confirmation failed');
@@ -75,8 +79,12 @@ export function ResidentDashboard() {
   const handleCancel = async (booking) => {
     try {
       await bookingService.cancelBooking(booking._id, 'Cancelled from dashboard');
+      const uid = user?._id || user?.id;
+      if (uid) clearActiveHold(uid).catch(() => {});
       toast.success('Booking cancelled');
       refetchBookings();
+      queryClient.invalidateQueries({ queryKey: ['my-active-hold'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-slots'] });
       queryClient.invalidateQueries({ queryKey: ['machines'] });
     } catch (err) {
       toast.error(err.message || 'Cancellation failed');

@@ -59,7 +59,7 @@ export function MachinesPage() {
         description: faultDesc,
         priority: 'medium',
       });
-      toast.success('Fault ticket submitted to maintenance');
+      toast.success('Fault complaint sent to Hostel Admin & Super Admin');
       setFaultMachine(null);
       setFaultTitle('');
       setFaultDesc('');

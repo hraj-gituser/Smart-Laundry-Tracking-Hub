@@ -5,10 +5,11 @@ import { useAuth } from './useAuth';
 import {
   getPendingOfflineActions,
   markOfflineActionDone,
+  removeOfflineActionsForHold,
   saveActiveHold,
   clearActiveHold,
 } from '../lib/db';
-import { getAccessToken, refreshAccessToken } from '../lib/api';
+import { getAccessToken, refreshAccessToken, isOfflineNetworkError } from '../lib/api';
 import { bookingService } from '../services/bookingService';
 import toast from 'react-hot-toast';
 
@@ -32,7 +33,7 @@ export function useOfflineSync() {
         if (!pending || pending.length === 0) return;
 
         setSyncing(true);
-        toast.loading('Syncing offline actions...', { id: 'sync-toast' });
+        toast.loading('Syncing offline bookings...', { id: 'sync-toast' });
 
         // Ensure fresh in-memory JWT when reconnecting or reopening a closed tab
         if (!getAccessToken()) {
@@ -40,10 +41,21 @@ export function useOfflineSync() {
         }
 
         const holdIdMap = new Map();
+        const failedHoldKeys = new Set();
         const syncedHolds = [];
-        let hasFailure = false;
+        let lastErrorMessage = null;
+        let hasNetworkFailure = false;
 
         for (const item of pending) {
+          if (
+            item.action === 'CONFIRM_BOOKING' &&
+            item.payload?.holdIdempotencyKey &&
+            failedHoldKeys.has(item.payload.holdIdempotencyKey)
+          ) {
+            await markOfflineActionDone(item.id);
+            continue;
+          }
+
           try {
             if (item.action === 'CREATE_HOLD') {
               const created = await bookingService.createHold({
@@ -59,12 +71,12 @@ export function useOfflineSync() {
             } else if (item.action === 'CONFIRM_BOOKING') {
               let targetId = holdIdMap.get(item.payload.bookingId) || item.payload.bookingId;
               if (String(targetId).startsWith('offline-')) {
-                const activeHold = await bookingService.getMyActiveHold();
-                if (activeHold?._id) {
-                  targetId = activeHold._id;
-                }
+                // Only look up an active hold if its hold request succeeded in this session or earlier;
+                // never blindly confirm an unrelated hold.
+                await markOfflineActionDone(item.id);
+                continue;
               }
-              if (targetId && !String(targetId).startsWith('offline-')) {
+              if (targetId) {
                 await bookingService.confirmBooking(targetId, item.idempotencyKey);
                 await clearActiveHold(userId);
               }
@@ -73,21 +85,20 @@ export function useOfflineSync() {
               await markOfflineActionDone(item.id);
             }
           } catch (err) {
-            if (!err?.response) {
-              // Network still unavailable — preserve item in IndexedDB for next sync attempt
-              hasFailure = true;
-              toast.error('Network still unstable; offline booking remains queued.', {
-                id: 'sync-toast',
-              });
+            if (isOfflineNetworkError(err)) {
+              // Genuine connectivity drop — keep queued in IndexedDB for next retry
+              hasNetworkFailure = true;
               break;
             }
-            // Server rejected permanently (e.g., 409 slot already taken while offline)
-            await markOfflineActionDone(item.id);
+            // Server validation / conflict rejection (400, 403, 404, 409): clear stuck item & surface exact reason
+            if (item.action === 'CREATE_HOLD' && item.idempotencyKey) {
+              failedHoldKeys.add(item.idempotencyKey);
+              await removeOfflineActionsForHold(item.idempotencyKey);
+            } else {
+              await markOfflineActionDone(item.id);
+            }
             await clearActiveHold(userId);
-            hasFailure = true;
-            toast.error(`Offline action could not be completed: ${err.message}`, {
-              id: 'sync-toast',
-            });
+            lastErrorMessage = err.message || 'Booked slot rule validation failed';
           }
         }
 
@@ -109,7 +120,11 @@ export function useOfflineSync() {
           );
         }
 
-        if (!hasFailure) {
+        if (hasNetworkFailure) {
+          toast.error('Network still unstable; offline booking remains queued.', { id: 'sync-toast' });
+        } else if (lastErrorMessage) {
+          toast.error(lastErrorMessage, { id: 'sync-toast' });
+        } else {
           toast.success('Offline booking synced cleanly!', { id: 'sync-toast' });
         }
       } finally {

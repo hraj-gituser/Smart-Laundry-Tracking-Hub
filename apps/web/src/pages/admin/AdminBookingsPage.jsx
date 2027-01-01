@@ -36,7 +36,7 @@ export function AdminBookingsPage() {
       queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
       queryClient.invalidateQueries({ queryKey: ['machines'] });
     } catch (err) {
-      toast.error('Failed to cancel');
+      toast.error(err.message || 'Failed to cancel');
     }
   };
 
@@ -48,7 +48,7 @@ export function AdminBookingsPage() {
       queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
       queryClient.invalidateQueries({ queryKey: ['machines'] });
     } catch (err) {
-      toast.error('Failed to complete');
+      toast.error(err.message || 'Failed to complete');
     }
   };
 
